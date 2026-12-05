@@ -30,20 +30,33 @@
     selected?: number | null;
     onselect?: (block: number | null) => void;
     onaction: (action: ChainAction, at: { x: number; y: number }) => void;
+    /** Drawn turned: the chain runs top to bottom and its parallel lanes sit side by side. */
+    vertical?: boolean;
+    /** The last input was a finger: a block's tools show when it is selected (not on hover), as a bar of
+     *  full-size buttons, and a connection's when it is tapped. */
+    touch?: boolean;
   }
-  let { layout, chain, catalog, canEdit, highlight = $bindable(null), ghost = null, gaps = new Map(), canAdd = () => true, fit, zoom = 1, fitScale = $bindable(1), moveOptions, selected = null, onselect, onaction }: Props = $props();
+  let { layout, chain, catalog, canEdit, highlight = $bindable(null), ghost = null, gaps = new Map(), canAdd = () => true, fit, zoom = 1, fitScale = $bindable(1), moveOptions, selected = null, onselect, onaction, vertical = false, touch = false }: Props = $props();
 
-  const CW = 196; // column pitch
-  const CH = 124; // row pitch
+  // The layout is in flow steps (x, along the chain) and lanes (y, across it). Drawn sideways, flow runs
+  // left to right and lanes top to bottom; drawn turned, flow runs top to bottom and lanes left to right.
+  // Tiles stay upright either way.
   const BW = 152; // block tile
   const BH = 88;
   const PAD = 48;
-  const K = (CW - BW) / 2; // half the gap between two tiles: lane changes curve inside it
-
-  const px = (x: number) => PAD + x * CW + CW / 2;
-  const py = (y: number) => PAD + y * CH + CH / 2;
-  const width = $derived(PAD * 2 + layout.width * CW);
-  const height = $derived(PAD * 2 + layout.height * CH);
+  const F = $derived(vertical ? 132 : 196); // flow pitch
+  const L = $derived(vertical ? 184 : 124); // lane pitch
+  const K = $derived((F - (vertical ? BH : BW)) / 2); // half the gap between two tiles along the flow: lane changes curve inside it
+  const fpos = (x: number) => PAD + x * F + F / 2;
+  const lpos = (y: number) => PAD + y * L + L / 2;
+  /** Canvas position of a layout point. */
+  const at = (x: number, y: number): [number, number] => (vertical ? [lpos(y), fpos(x)] : [fpos(x), lpos(y)]);
+  const cx = (n: { x: number; y: number }) => at(n.x, n.y)[0];
+  const cy = (n: { x: number; y: number }) => at(n.x, n.y)[1];
+  const width = $derived(PAD * 2 + (vertical ? layout.height * L : layout.width * F));
+  const height = $derived(PAD * 2 + (vertical ? layout.width * F : layout.height * L));
+  /** Screen words for a lane step (-1 or +1): which side of something a parallel lane lies. */
+  const sideWord = (dir: number) => (vertical ? (dir < 0 ? 'left' : 'right') : dir < 0 ? 'above' : 'below');
   const fitted = $derived(fit && fit.width > 0 ? Math.max(0.72, Math.min(1, fit.width / width, fit.height / height)) : 1);
   const scale = $derived(fitted * zoom);
   $effect(() => {
@@ -56,16 +69,18 @@
   const hasOut = (id: number) => chain.edges.some((e) => e.from === id);
 
   function pathD(points: [number, number][]): string {
-    const P = points.map(([x, y]) => [px(x), py(y)] as const);
-    let d = `M${P[0][0]},${P[0][1]}`;
+    // worked out along the flow (f) and across it (l), then laid down whichever way the view runs
+    const P = points.map(([x, y]) => [fpos(x), lpos(y)] as const);
+    const m = (f: number, l: number) => (vertical ? `${l},${f}` : `${f},${l}`);
+    let d = `M${m(P[0][0], P[0][1])}`;
     for (let i = 1; i < P.length; i++) {
-      const [x, y] = P[i];
+      const [f, l] = P[i];
       const next = P[i + 1];
-      if (next && next[0] === x && next[1] !== y) {
-        // a lane change at x: an S-curve from K before it to K after it, instead of a corner
-        d += ` L${x - K},${y} C${x},${y} ${x},${next[1]} ${x + K},${next[1]}`;
+      if (next && next[0] === f && next[1] !== l) {
+        // a lane change at f: an S-curve from K before it to K after it, instead of a corner
+        d += ` L${m(f - K, l)} C${m(f, l)} ${m(f, next[1])} ${m(f + K, next[1])}`;
         i++;
-      } else d += ` L${x},${y}`;
+      } else d += ` L${m(f, l)}`;
     }
     return d;
   }
@@ -97,6 +112,17 @@
     highlight = null;
     blockTimer = setTimeout(() => (hoverBlock = null), GRACE);
   };
+  // A finger has no hover: a tap on a connection or a shunt opens its tools (a tap is a click), and they
+  // stay until a finger comes down anywhere else. A block's tools follow the selection instead.
+  function touchDown(ev: PointerEvent) {
+    if (ev.pointerType === 'mouse') return;
+    if ((ev.target as HTMLElement).closest('.touchbar, .edge-bar')) return;
+    clearTimeout(edgeTimer);
+    clearTimeout(blockTimer);
+    hoverEdge = null;
+    hoverBlock = null;
+    highlight = null;
+  }
 
   // Slots stacked in one column of the view (neighbouring lanes, same grid columns) are drawn as
   // one tile, and its × closes them together.
@@ -134,23 +160,42 @@
   // from the block it is dropped on into this one.
   let canvas: HTMLDivElement;
   let drag = $state<{ id: number; dir: 1 | -1; x: number; y: number } | null>(null);
+  // One finger (or the mouse) drives a drag. Another finger coming down, or the browser taking the
+  // touch for itself (pointercancel), calls it off.
+  let dragPointer = -1;
   function startDrag(id: number, dir: 1 | -1, ev: PointerEvent) {
     ev.stopPropagation();
     ev.preventDefault();
     const r = canvas.getBoundingClientRect();
+    dragPointer = ev.pointerId;
     drag = { id, dir, x: (ev.clientX - r.left) / scale, y: (ev.clientY - r.top) / scale };
     window.addEventListener('pointermove', moveDrag);
-    window.addEventListener('pointerup', endDrag, { once: true });
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('pointercancel', cancelDrag);
+    window.addEventListener('pointerdown', cancelDrag);
   }
   function moveDrag(ev: PointerEvent) {
-    if (!drag) return;
+    if (!drag || ev.pointerId !== dragPointer) return;
     const r = canvas.getBoundingClientRect();
     drag = { ...drag, x: (ev.clientX - r.left) / scale, y: (ev.clientY - r.top) / scale };
     edgeScroll(ev, moveDrag);
   }
-  function endDrag(ev: PointerEvent) {
+  function stopDrag() {
     window.removeEventListener('pointermove', moveDrag);
+    window.removeEventListener('pointerup', endDrag);
+    window.removeEventListener('pointercancel', cancelDrag);
+    window.removeEventListener('pointerdown', cancelDrag);
     stopEdgeScroll();
+    dragPointer = -1;
+  }
+  function cancelDrag(ev: PointerEvent) {
+    if (ev.type === 'pointerdown' && ev.pointerId === dragPointer) return;
+    stopDrag();
+    drag = null;
+  }
+  function endDrag(ev: PointerEvent) {
+    if (ev.pointerId !== dragPointer) return;
+    stopDrag();
     const d = drag;
     drag = null;
     const target = (document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null)?.closest<HTMLElement>('[data-block]');
@@ -196,30 +241,34 @@
   // cell), a shunt (move into it), or another block (swap the two). Drops that can't be done
   // are not shown. The target under the pointer says what it will do.
   type Okay = MovePlan & { ok: true };
-  let press: { id: number; x: number; y: number; at: { x: number; y: number } } | null = null;
+  let press: { id: number; pointer: number; x: number; y: number; at: { x: number; y: number }; canMove: boolean } | null = null;
   let move = $state<{ id: number; x: number; y: number; dx: number; dy: number; options: Okay[]; hover: number | null } | null>(null);
   const toCanvas = (ev: PointerEvent) => {
     const r = canvas.getBoundingClientRect();
     return { x: (ev.clientX - r.left) / scale, y: (ev.clientY - r.top) / scale };
   };
   // A press that ends without moving is a click: it selects the block. Only an unlocked preset drags.
+  // A finger drags only the selected block (tap it first): anywhere else a finger's drag scrolls the view.
   function pressBlock(id: number, ev: PointerEvent) {
-    if (ev.button !== 0 || (ev.target as HTMLElement).closest('.b, .port')) return;
-    press = { id, x: ev.clientX, y: ev.clientY, at: toCanvas(ev) };
+    if (ev.button !== 0 || (ev.target as HTMLElement).closest('.b, .port, .touchbar')) return;
+    const canMove = ev.pointerType === 'mouse' || selected === id;
+    press = { id, pointer: ev.pointerId, x: ev.clientX, y: ev.clientY, at: toCanvas(ev), canMove };
     window.addEventListener('pointermove', pressMove);
-    window.addEventListener('pointerup', pressUp, { once: true });
+    window.addEventListener('pointerup', pressUp);
+    window.addEventListener('pointercancel', cancelMove);
+    window.addEventListener('pointerdown', cancelMove);
   }
   function pressMove(ev: PointerEvent) {
-    if (!press) return;
+    if (!press || ev.pointerId !== press.pointer) return;
     const at = toCanvas(ev);
     let m = move;
     if (!m) {
-      if (!canEdit || !moveOptions) return;
+      if (!canEdit || !moveOptions || !press.canMove) return;
       const n = layout.nodes.get(press.id);
       if (!n || Math.hypot(ev.clientX - press.x, ev.clientY - press.y) < 6) return;
       const options = (moveOptions?.(press.id) ?? []).filter((p): p is Okay => p.ok);
       // keep the tile where it was grabbed, relative to the pointer
-      m = { id: press.id, x: at.x, y: at.y, dx: press.at.x - px(n.x), dy: press.at.y - py(n.y), options, hover: null };
+      m = { id: press.id, x: at.x, y: at.y, dx: press.at.x - cx(n), dy: press.at.y - cy(n), options, hover: null };
       hoverBlock = null;
       hoverEdge = null;
       highlight = null;
@@ -231,11 +280,19 @@
   function endMove() {
     window.removeEventListener('pointermove', pressMove);
     window.removeEventListener('pointerup', pressUp);
+    window.removeEventListener('pointercancel', cancelMove);
+    window.removeEventListener('pointerdown', cancelMove);
     stopEdgeScroll();
     press = null;
     move = null;
   }
+  /** The browser took the touch (a scroll), or a second finger came down (a pinch): no click, no move. */
+  function cancelMove(ev: PointerEvent) {
+    if (ev.type === 'pointerdown' && ev.pointerId === press?.pointer) return;
+    endMove();
+  }
   function pressUp(ev: PointerEvent) {
+    if (ev.pointerId !== press?.pointer) return;
     const m = move;
     const p = press;
     endMove();
@@ -259,8 +316,17 @@
   function boxFor(t: MoveTarget, i: number): TargetBox | null {
     const tile = (id: number) => {
       const n = layout.nodes.get(id);
-      return n ? { l: px(n.x) - BW / 2, t: py(n.y) - BH / 2 } : null;
+      return n ? { l: cx(n) - BW / 2, t: cy(n) - BH / 2 } : null;
     };
+    // a bar along one side of a tile: before/after it along the flow, or beside it across the lanes
+    const flowBar = (b: { l: number; t: number }, after: boolean): Omit<TargetBox, 'i'> =>
+      vertical
+        ? { left: b.l, top: after ? b.t + BH + GAP : b.t - GAP - BAR, w: BW, h: BAR, shape: 'bar' }
+        : { left: after ? b.l + BW + GAP : b.l - GAP - BAR, top: b.t, w: BAR, h: BH, shape: 'bar' };
+    const laneBar = (b: { l: number; t: number }, dir: number): Omit<TargetBox, 'i'> =>
+      vertical
+        ? { left: dir < 0 ? b.l - GAP - BAR : b.l + BW + GAP, top: b.t, w: BAR, h: BH, shape: 'bar' }
+        : { left: b.l, top: dir < 0 ? b.t - GAP - BAR : b.t + BH + GAP, w: BW, h: BAR, shape: 'bar' };
     if (t.kind === 'insert') {
       // the wire for that connection; one through a slot is two pieces, either will do
       const es = layout.edges.filter((e) => {
@@ -268,11 +334,11 @@
         return r.from === t.edge.from && r.to === t.edge.to;
       });
       const e = es.find((x) => !gaps.has(x.from) && !gaps.has(x.to)) ?? es[0];
-      return e ? { i, left: px(e.mid[0]) - DOT / 2, top: py(e.mid[1]) - DOT / 2, w: DOT, h: DOT, shape: 'dot' } : null;
+      return e ? { i, left: at(...e.mid)[0] - DOT / 2, top: at(...e.mid)[1] - DOT / 2, w: DOT, h: DOT, shape: 'dot' } : null;
     }
     if (t.kind === 'before' || t.kind === 'after') {
       const b = tile(t.block);
-      return b ? { i, left: t.kind === 'before' ? b.l - GAP - BAR : b.l + BW + GAP, top: b.t, w: BAR, h: BH, shape: 'bar' } : null;
+      return b ? { i, ...flowBar(b, t.kind === 'after') } : null;
     }
     if (t.kind === 'swap') {
       const b = tile(t.block);
@@ -280,7 +346,7 @@
     }
     if (t.beside) {
       const b = tile(t.beside.block);
-      return b ? { i, left: b.l, top: t.beside.dir < 0 ? b.t - GAP - BAR : b.t + BH + GAP, w: BW, h: BAR, shape: 'bar' } : null;
+      return b ? { i, ...laneBar(b, t.beside.dir) } : null;
     }
     if (t.slot !== undefined) {
       const b = tile(t.slot);
@@ -288,13 +354,70 @@
     }
     return null;
   }
+  // A finger's tools: labelled, full-size buttons in a bar under the selected block (or the tapped shunt),
+  // above it when there's no room below. The bar keeps its size whatever the zoom.
+  type Tool = { label: string; action: ChainAction; danger?: boolean };
+  const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+  const touchTools = $derived.by(() => {
+    if (!touch || !canEdit || drag || move) return null;
+    const place = (top: number, bottom: number, mid: number, label: string, items: Tool[]) => {
+      const gap = vertical ? 30 : 16; // clear of the ports
+      const up = bottom + gap + 110 / scale > height;
+      const half = 175 / scale; // half the bar at its widest, so it stays on the canvas
+      const x = Math.min(Math.max(mid, half), Math.max(half, width - half));
+      return { label, items, up, x, y: up ? top - gap : bottom + gap };
+    };
+    if (selected !== null && blockById.has(selected) && !gaps.has(selected)) {
+      const n = layout.nodes.get(selected);
+      if (!n) return null;
+      const id = selected;
+      const before: ChainAction = { kind: 'before', block: id };
+      const after: ChainAction = { kind: 'after', block: id };
+      const above: ChainAction = { kind: 'parallel', block: id, dir: -1 };
+      const below: ChainAction = { kind: 'parallel', block: id, dir: 1 };
+      const items: Tool[] = [{ label: '⇄ Change', action: { kind: 'replace', block: id } }];
+      if (!hasIn(id) && canAdd(before)) items.push({ label: '+ Before', action: before });
+      if (!hasOut(id) && canAdd(after)) items.push({ label: '+ After', action: after });
+      if (canAdd(above)) items.push({ label: `+ ${cap(sideWord(-1))}`, action: above });
+      if (canAdd(below)) items.push({ label: `+ ${cap(sideWord(1))}`, action: below });
+      items.push({ label: '× Remove', action: { kind: 'remove', block: id }, danger: true });
+      return place(cy(n) - BH / 2, cy(n) + BH / 2, cx(n), `${nameOf(id)}: tools`, items);
+    }
+    const sg = hoverBlock === null ? undefined : slotGroups.find((g) => g.key === hoverBlock);
+    if (sg) {
+      const items: Tool[] = [];
+      sg.slots.forEach((g, k) => {
+        const fill: ChainAction = { kind: 'shunt', froms: g.froms, to: g.to, dir: 0, at: g.pos };
+        const up: ChainAction = { kind: 'shunt', froms: g.froms, to: g.to, dir: -1, at: { row: g.pos.row - 1, col: g.pos.col } };
+        const down: ChainAction = { kind: 'shunt', froms: g.froms, to: g.to, dir: 1, at: { row: g.pos.row + 1, col: g.pos.col } };
+        if (canAdd(fill)) items.push({ label: sg.slots.length > 1 ? `+ Insert, row ${g.pos.row + 1}` : '+ Insert', action: fill });
+        if (k === 0 && canAdd(up)) items.push({ label: `+ Branch ${sideWord(-1)}`, action: up });
+        if (k === sg.slots.length - 1 && canAdd(down)) items.push({ label: `+ Branch ${sideWord(1)}`, action: down });
+      });
+      items.push({ label: '× Close up', action: { kind: 'closeGap', gaps: sg.slots.map((g) => g.id) }, danger: true });
+      const a0 = at(sg.x, sg.y0);
+      const a1 = at(sg.x, sg.y1);
+      return place(a0[1] - BH / 2, a1[1] + BH / 2, (a0[0] + a1[0]) / 2, 'Shunt: tools', items);
+    }
+    return null;
+  });
+
   const targets = $derived(move ? move.options.map((p, i) => boxFor(p.target, i)).filter((b): b is TargetBox => b !== null) : []);
   const hovered = $derived(move && move.hover !== null ? move.options[move.hover] : null);
 </script>
 
-<svelte:window onkeydown={keydown} />
+<svelte:window onkeydown={keydown} onpointerdown={touchDown} />
 
-<div class="canvas" class:moving={move !== null} bind:this={canvas} style:width="{width}px" style:height="{height}px" style:zoom={scale}>
+<div
+  class="canvas"
+  class:moving={move !== null}
+  class:vertical
+  class:touch
+  bind:this={canvas}
+  style:width="{width}px"
+  style:height="{height}px"
+  style:zoom={scale}
+>
   {#if chain.blocks.length === 0}
     <div class="empty">
       <p>This preset has no blocks.</p>
@@ -309,14 +432,15 @@
       {@const d = pathD(e.points)}
       <path {d} class="wire" class:lit={edgeLit(e, i)} class:ghost={isGhostEdge(e)} />
       {#if !isGhostEdge(e) && !isSharedEdge(e)}
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <path
           {d}
           class="hit"
-          onmouseenter={() => enterEdge(i)}
-          onmouseleave={leaveEdge}
+          onmouseenter={() => !touch && enterEdge(i)}
+          onmouseleave={() => !touch && leaveEdge()}
+          onclick={() => touch && canEdit && enterEdge(i)}
           oncontextmenu={(ev) => {
-            if (!canEdit) return;
+            if (!canEdit || touch) return;
             ev.preventDefault();
             act({ kind: 'disconnect', edge: realEdge(e, gaps) }, ev);
           }}
@@ -326,7 +450,8 @@
     {#if drag}
       {@const a = layout.nodes.get(drag.id)}
       {#if a}
-        <path d="M{px(a.x) + (drag.dir * BW) / 2},{py(a.y)} L{drag.x},{drag.y}" class="wire dragging" />
+        {@const p = vertical ? [cx(a), cy(a) + (drag.dir * BH) / 2] : [cx(a) + (drag.dir * BW) / 2, cy(a)]}
+        <path d="M{p[0]},{p[1]} L{drag.x},{drag.y}" class="wire dragging" />
       {/if}
     {/if}
   </svg>
@@ -337,29 +462,30 @@
     {#if gaps.has(n.id)}
       <!-- slots are drawn below, merged where they stack -->
     {:else if b && n.id === ghost}
-      <div class="block ghost" style:left="{px(n.x) - BW / 2}px" style:top="{py(n.y) - BH / 2}px" style:width="{BW}px" style:height="{BH}px">
+      <div class="block ghost" style:left="{cx(n) - BW / 2}px" style:top="{cy(n) - BH / 2}px" style:width="{BW}px" style:height="{BH}px">
         <div class="title">New block</div>
         <div class="sub">goes here</div>
       </div>
     {:else if b}
       {@const loose = !hasIn(n.id) && !hasOut(n.id)}
-      {@const hovered = canEdit && hoverBlock === n.id && !drag && !move}
+      {@const hovered = canEdit && !touch && hoverBlock === n.id && !drag && !move}
+      {@const tapped = canEdit && touch && selected === n.id && !drag && !move}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         class="block"
         class:hot={highlight === n.id}
         class:loose
-        class:grab={canEdit && !!moveOptions}
+        class:grab={canEdit && !!moveOptions && (!touch || selected === n.id)}
         class:lifted={move?.id === n.id}
         class:selected={selected === n.id}
         data-block={n.id}
-        style:left="{px(n.x) - BW / 2}px"
-        style:top="{py(n.y) - BH / 2}px"
+        style:left="{cx(n) - BW / 2}px"
+        style:top="{cy(n) - BH / 2}px"
         style:width="{BW}px"
         style:height="{BH}px"
         style:--fam={familyColor(b.family)}
-        onmouseenter={() => !move && enterBlock(n.id)}
-        onmouseleave={leaveBlock}
+        onmouseenter={() => !move && !touch && enterBlock(n.id)}
+        onmouseleave={() => !touch && leaveBlock()}
         onpointerdown={(ev) => pressBlock(n.id, ev)}
         ondblclick={(ev) => {
           // the same as its ⇄ button: change it to another block
@@ -379,10 +505,10 @@
           {@const before: ChainAction = { kind: 'before', block: n.id }}
           {@const after: ChainAction = { kind: 'after', block: n.id }}
           {#if canAdd(above)}
-            <button class="b add above" title="Add a block in parallel, above" onclick={(ev) => act(above, ev)}>+</button>
+            <button class="b add above" title="Add a block in parallel, {sideWord(-1)}" onclick={(ev) => act(above, ev)}>+</button>
           {/if}
           {#if canAdd(below)}
-            <button class="b add below" title="Add a block in parallel, below" onclick={(ev) => act(below, ev)}>+</button>
+            <button class="b add below" title="Add a block in parallel, {sideWord(1)}" onclick={(ev) => act(below, ev)}>+</button>
           {/if}
           {#if !hasIn(n.id) && canAdd(before)}
             <button class="b add before" title="Insert a block before" onclick={(ev) => act(before, ev)}>+</button>
@@ -392,6 +518,8 @@
           {/if}
           <button class="b change" title="Change to another block, in the same cell with the same connections" onclick={(ev) => act({ kind: 'replace', block: n.id }, ev)}>⇄</button>
           <button class="b remove" title="Remove block" onclick={(ev) => act({ kind: 'remove', block: n.id }, ev)}>×</button>
+        {/if}
+        {#if hovered || tapped}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div class="port in" title="Drag onto a block to connect it into this one" onpointerdown={(ev) => startDrag(n.id, -1, ev)}></div>
           <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -407,15 +535,19 @@
     {@const wide = sg.slots[0].count}
     {@const rows = sg.slots.map((g) => g.pos.row + 1)}
     {@const c0 = sg.slots[0].pos.col + 1}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    {@const a0 = at(sg.x, sg.y0)}
+    {@const a1 = at(sg.x, sg.y1)}
+    {@const open = canEdit && hoverBlock === sg.key && !drag && !move}
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div
       class="block slot"
-      style:left="{px(sg.x) - BW / 2}px"
-      style:top="{py(sg.y0) - BH / 2}px"
-      style:width="{BW}px"
-      style:height="{py(sg.y1) - py(sg.y0) + BH}px"
-      onmouseenter={() => enterBlock(sg.key)}
-      onmouseleave={leaveBlock}
+      style:left="{a0[0] - BW / 2}px"
+      style:top="{a0[1] - BH / 2}px"
+      style:width="{a1[0] - a0[0] + BW}px"
+      style:height="{a1[1] - a0[1] + BH}px"
+      onmouseenter={() => !touch && enterBlock(sg.key)}
+      onmouseleave={() => !touch && leaveBlock()}
+      onclick={() => touch && canEdit && enterBlock(sg.key)}
     >
       <div class="title">{wide === 1 ? 'Shunt' : `${wide} shunts`}</div>
       <div class="sub">
@@ -424,8 +556,9 @@
       <!-- one lane per shunt row: where a connection drag can be dropped, with that row's ports.
            Out of a shunt: what runs through it goes on to the block too. Into it: on to its block. -->
       {#each sg.slots as g (g.id)}
-        <div class="lane" data-block={g.id} style:top="{py(layout.nodes.get(g.id)?.y ?? sg.y0) - py(sg.y0) - 2}px" style:height="{BH}px">
-          {#if canEdit && hoverBlock === sg.key && !drag && !move}
+        {@const o = at(sg.x, layout.nodes.get(g.id)?.y ?? sg.y0)}
+        <div class="lane" data-block={g.id} style:left="{o[0] - a0[0] - 2}px" style:top="{o[1] - a0[1] - 2}px" style:width="{BW}px" style:height="{BH}px">
+          {#if open}
             <!-- svelte-ignore a11y_no_static_element_interactions -->
             <div class="port in" title="Drag onto a block to feed it into this shunt, on to {nameOf(g.to)}" onpointerdown={(ev) => startDrag(g.id, -1, ev)}></div>
             <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -433,22 +566,22 @@
           {/if}
         </div>
       {/each}
-      {#if canEdit && hoverBlock === sg.key && !drag && !move}
+      {#if open && !touch}
         <!-- the wire's own adds, aimed at this shunt's cell or the cell right above or below it;
              a stacked tile gets a + on each of its rows, and the branches on its outer ones -->
         {#each sg.slots as g, k (g.id)}
           {@const fill: ChainAction = { kind: 'shunt', froms: g.froms, to: g.to, dir: 0, at: g.pos }}
           {@const up: ChainAction = { kind: 'shunt', froms: g.froms, to: g.to, dir: -1, at: { row: g.pos.row - 1, col: g.pos.col } }}
           {@const down: ChainAction = { kind: 'shunt', froms: g.froms, to: g.to, dir: 1, at: { row: g.pos.row + 1, col: g.pos.col } }}
-          {@const mid = py(layout.nodes.get(g.id)?.y ?? sg.y0) - py(sg.y0) + BH / 2}
+          {@const o = at(sg.x, layout.nodes.get(g.id)?.y ?? sg.y0)}
           {#if canAdd(fill)}
-            <button class="b add fill" style:top="{mid - 12}px" title="Insert a block in this shunt" onclick={(ev) => act(fill, ev)}>+</button>
+            <button class="b add fill" style:left="{o[0] - a0[0] + BW / 2 - 14}px" style:top="{o[1] - a0[1] + BH / 2 - 14}px" title="Insert a block in this shunt" onclick={(ev) => act(fill, ev)}>+</button>
           {/if}
           {#if k === 0 && canAdd(up)}
-            <button class="b add above" title="Add a parallel branch above" onclick={(ev) => act(up, ev)}>+</button>
+            <button class="b add above" title="Add a parallel branch {sideWord(-1)}" onclick={(ev) => act(up, ev)}>+</button>
           {/if}
           {#if k === sg.slots.length - 1 && canAdd(down)}
-            <button class="b add below" title="Add a parallel branch below" onclick={(ev) => act(down, ev)}>+</button>
+            <button class="b add below" title="Add a parallel branch {sideWord(1)}" onclick={(ev) => act(down, ev)}>+</button>
           {/if}
         {/each}
         <button
@@ -466,12 +599,39 @@
     {@const up: ChainAction = { kind: 'branch', edge, dir: -1 }}
     {@const ins: ChainAction = { kind: 'insert', edge }}
     {@const down: ChainAction = { kind: 'branch', edge, dir: 1 }}
+    {@const p = at(...e.mid)}
+    <!-- for a finger, full size whatever the zoom -->
+    {@const z = touch ? 1 / scale : 1}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="edge-bar" style:left="{px(e.mid[0])}px" style:top="{py(e.mid[1])}px" onmouseenter={() => enterEdge(hoverEdge!)} onmouseleave={leaveEdge}>
-      {#if canAdd(up)}<button class="h" title="Add a parallel branch above" onclick={(ev) => act(up, ev)}>↑</button>{/if}
-      {#if canAdd(ins)}<button class="h insert" title="Insert a block here" onclick={(ev) => act(ins, ev)}>+</button>{/if}
-      {#if canAdd(down)}<button class="h" title="Add a parallel branch below" onclick={(ev) => act(down, ev)}>↓</button>{/if}
-      <button class="h cut" title="Remove this connection" onclick={(ev) => act({ kind: 'disconnect', edge }, ev)}>×</button>
+    <div
+      class="edge-bar"
+      style:zoom={z}
+      style:left="{p[0] / z}px"
+      style:top="{p[1] / z}px"
+      onmouseenter={() => !touch && enterEdge(hoverEdge!)}
+      onmouseleave={() => !touch && leaveEdge()}
+    >
+      {#if canAdd(up)}<button class="h" title="Add a parallel branch {sideWord(-1)}" aria-label="Add a parallel branch {sideWord(-1)}" onclick={(ev) => act(up, ev)}>{vertical ? '←' : '↑'}</button>{/if}
+      {#if canAdd(ins)}<button class="h insert" title="Insert a block here" aria-label="Insert a block here" onclick={(ev) => act(ins, ev)}>+</button>{/if}
+      {#if canAdd(down)}<button class="h" title="Add a parallel branch {sideWord(1)}" aria-label="Add a parallel branch {sideWord(1)}" onclick={(ev) => act(down, ev)}>{vertical ? '→' : '↓'}</button>{/if}
+      <button class="h cut" title="Remove this connection" aria-label="Remove this connection" onclick={(ev) => act({ kind: 'disconnect', edge }, ev)}>×</button>
+    </div>
+  {/if}
+
+  <!-- a finger's tools for the selected block or the tapped shunt: full-size buttons by the tile -->
+  {#if touchTools}
+    <div
+      class="touchbar"
+      class:up={touchTools.up}
+      role="toolbar"
+      aria-label={touchTools.label}
+      style:zoom={1 / scale}
+      style:left="{touchTools.x * scale}px"
+      style:top="{touchTools.y * scale}px"
+    >
+      {#each touchTools.items as t (t.label)}
+        <button class:danger={t.danger} onclick={(ev) => act(t.action, ev)}>{t.label}</button>
+      {/each}
     </div>
   {/if}
 
@@ -498,13 +658,13 @@
         style:height="{BH}px"
         style:--fam={familyColor(mb.family)}
       >
-        <div class="title">{mi?.label ?? mb.name.replace(/s*d+$/, '')}</div>
+        <div class="title">{mi?.label ?? mb.name.replace(/\s*\d+$/, '')}</div>
         <div class="sub">{targets.length ? 'drop on a dashed target' : 'nowhere to move it'}</div>
       </div>
     {/if}
     {#if hovered}
-      <!-- text at its normal size whatever the zoom, by the pointer -->
-      <div class="drop-label" style:zoom={1 / scale} style:left="{(move.x + 18) * scale}px" style:top="{(move.y + 22) * scale}px">
+      <!-- text at its normal size whatever the zoom, by the pointer (above a finger, which would cover it) -->
+      <div class="drop-label" class:above={touch} style:zoom={1 / scale} style:left="{(move.x + 18) * scale}px" style:top="{(move.y + (touch ? -30 : 22)) * scale}px">
         <div>{hovered.label}</div>
         <div class="dim">
           {hovered.moved.length > 1 ? `${hovered.moved.length} blocks move: you'll be asked first` : 'only this block moves'}
@@ -545,6 +705,9 @@
     pointer-events: stroke;
     cursor: pointer;
   }
+  .touch .hit {
+    stroke-width: 48;
+  }
   .block {
     position: absolute;
     box-sizing: border-box;
@@ -584,8 +747,6 @@
   }
   .lane {
     position: absolute;
-    left: -1px;
-    right: -1px;
   }
   .block.ghost {
     background: color-mix(in srgb, var(--accent) 8%, transparent);
@@ -673,12 +834,29 @@
     left: 5px;
     bottom: 4px;
   }
-  .add.fill {
-    left: calc(50% - 12px);
-  }
   .add.after {
     right: 5px;
     bottom: 4px;
+  }
+  /* turned: parallel lanes lie left and right, the flow runs down */
+  .vertical .add.above {
+    left: 4px;
+    top: calc(50% - 12px);
+  }
+  .vertical .add.below {
+    left: auto;
+    right: 4px;
+    top: calc(50% - 12px);
+    bottom: auto;
+  }
+  .vertical .add.before {
+    left: 5px;
+    top: 4px;
+    bottom: auto;
+  }
+  .vertical .add.after {
+    left: 5px;
+    right: auto;
   }
   .remove {
     right: 5px;
@@ -736,6 +914,118 @@
   }
   .port.out {
     right: -10px;
+  }
+  /* turned: ports on the top and bottom edges */
+  .vertical .port {
+    top: auto;
+    left: calc(50% - 9px);
+  }
+  .vertical .port.in {
+    top: -10px;
+  }
+  .vertical .port.out {
+    bottom: -10px;
+  }
+  .vertical .port::before {
+    left: -11px;
+    right: -11px;
+  }
+  .vertical .port.in::before {
+    top: -16px;
+    bottom: -6px;
+  }
+  .vertical .port.out::before {
+    top: -6px;
+    bottom: -16px;
+  }
+  /* a finger: bigger ports with a bigger grab area, and a drag from them (or from the selected block)
+     is the editor's, not a scroll */
+  .touch .port {
+    width: 26px;
+    height: 26px;
+    top: calc(50% - 13px);
+    touch-action: none;
+  }
+  .touch .port.in {
+    left: -14px;
+  }
+  .touch .port.out {
+    right: -14px;
+  }
+  .touch .port::before {
+    top: -16px;
+    bottom: -16px;
+  }
+  .touch .port.in::before {
+    left: -22px;
+    right: -10px;
+  }
+  .touch .port.out::before {
+    left: -10px;
+    right: -22px;
+  }
+  .touch.vertical .port {
+    top: auto;
+    left: calc(50% - 13px);
+  }
+  .touch.vertical .port.in {
+    top: -14px;
+  }
+  .touch.vertical .port.out {
+    bottom: -14px;
+  }
+  .touch.vertical .port::before {
+    left: -16px;
+    right: -16px;
+  }
+  .touch.vertical .port.in::before {
+    top: -22px;
+    bottom: -10px;
+  }
+  .touch.vertical .port.out::before {
+    top: -10px;
+    bottom: -22px;
+  }
+  .touch .block.grab {
+    touch-action: none;
+  }
+  .touch .h {
+    width: 40px;
+    height: 40px;
+    font-size: 20px;
+  }
+  .touchbar {
+    position: absolute;
+    z-index: 4;
+    transform: translate(-50%, 0);
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+    width: max-content;
+    max-width: 340px;
+    padding: 6px;
+    border-radius: 12px;
+    background: var(--panel);
+    border: 1px solid var(--tile-border);
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5);
+    touch-action: manipulation;
+  }
+  .touchbar.up {
+    transform: translate(-50%, -100%);
+  }
+  .touchbar button {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 12px;
+    font-size: 14px;
+    border-color: var(--accent);
+    color: var(--accent);
+    background: var(--bg);
+  }
+  .touchbar button.danger {
+    border-color: var(--danger);
+    color: var(--danger);
   }
   /* connection toolbar: a pill centred on the wire, above the tiles */
   .edge-bar {
@@ -840,6 +1130,9 @@
     font-size: 12px;
     line-height: 1.4;
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  }
+  .drop-label.above {
+    transform: translateY(-100%);
   }
   .drop-label .dim {
     color: var(--muted);

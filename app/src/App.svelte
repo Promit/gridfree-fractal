@@ -36,6 +36,54 @@
   /** The fitted view's own scale, so the level can be shown in real terms. */
   let fitScale = $state(1);
 
+  /** The chain view turned, running top to bottom (the grid's long side upright). Remembered; until it has
+   *  been set, a portrait screen starts turned. */
+  const savedTurn = localStorage.getItem('chain.vertical');
+  let vertical = $state(savedTurn === null ? window.innerHeight > window.innerWidth : savedTurn === '1');
+  function turn() {
+    vertical = !vertical;
+    localStorage.setItem('chain.vertical', vertical ? '1' : '0');
+    level = 0;
+  }
+  /** The last pointer was a finger (or a pen): the chain view shows its tools for touch. */
+  let touch = $state(window.matchMedia('(pointer: coarse)').matches);
+  /** Narrow screens keep the device grid and writes in a panel that opens over the chain. */
+  let panelOpen = $state(false);
+
+  // Two fingers pinching on the chain step the zoom levels, about the middle of the pinch: a level for
+  // each quarter or so the fingers spread or close. The browser's own pinch (the whole page) is held off.
+  $effect(() => {
+    const el = stage;
+    if (!el) return;
+    let base = 0;
+    const spread = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    const start = (ev: TouchEvent) => {
+      if (ev.touches.length === 2) base = spread(ev.touches);
+    };
+    const pinch = (ev: TouchEvent) => {
+      if (ev.touches.length !== 2 || !base) return;
+      ev.preventDefault();
+      const r = spread(ev.touches) / base;
+      if (r > 0.8 && r < 1.25) return;
+      const mid = { x: (ev.touches[0].clientX + ev.touches[1].clientX) / 2, y: (ev.touches[0].clientY + ev.touches[1].clientY) / 2 };
+      void zoomTo(level + (r > 1 ? 1 : -1), mid);
+      base = spread(ev.touches);
+    };
+    const end = (ev: TouchEvent) => {
+      if (ev.touches.length < 2) base = 0;
+    };
+    el.addEventListener('touchstart', start, { passive: true });
+    el.addEventListener('touchmove', pinch, { passive: false });
+    el.addEventListener('touchend', end);
+    el.addEventListener('touchcancel', end);
+    return () => {
+      el.removeEventListener('touchstart', start);
+      el.removeEventListener('touchmove', pinch);
+      el.removeEventListener('touchend', end);
+      el.removeEventListener('touchcancel', end);
+    };
+  });
+
   /**
    * Go to zoom level `to`, keeping the point at `anchor` (client coordinates; the middle of the view
    * if not given) where it is on screen: the view scrolls to make up for the canvas growing or shrinking.
@@ -303,14 +351,16 @@
     return ok;
   }
 
+  /** Where a parallel lane lies on screen: above or below, or turned, left or right. */
+  const side = (dir: number) => (vertical ? (dir < 0 ? 'left of' : 'right of') : dir < 0 ? 'above' : 'below');
   const pickerTitle = (a: ChainAction) => {
     switch (a.kind) {
       case 'insert':
         return `Insert between ${nameOf(a.edge.from)} and ${nameOf(a.edge.to)}`;
       case 'branch':
-        return `New branch ${a.dir < 0 ? 'above' : 'below'} ${nameOf(a.edge.from)} → ${nameOf(a.edge.to)}`;
+        return `New branch ${side(a.dir)} ${nameOf(a.edge.from)} → ${nameOf(a.edge.to)}`;
       case 'parallel':
-        return `Add ${a.dir < 0 ? 'above' : 'below'} ${nameOf(a.block)}, in parallel`;
+        return `Add ${side(a.dir)} ${nameOf(a.block)}, in parallel`;
       case 'before':
         return `Insert before ${nameOf(a.block)}`;
       case 'after':
@@ -318,7 +368,7 @@
       case 'replace':
         return `Change ${nameOf(a.block)} to…`;
       case 'shunt':
-        return a.dir === 0 ? `Insert in the shunt before ${nameOf(a.to)}` : `New branch ${a.dir < 0 ? 'above' : 'below'} the shunt before ${nameOf(a.to)}`;
+        return a.dir === 0 ? `Insert in the shunt before ${nameOf(a.to)}` : `New branch ${side(a.dir)} the shunt before ${nameOf(a.to)}`;
       default:
         return 'Add block';
     }
@@ -347,7 +397,7 @@
   }
 </script>
 
-<svelte:window onkeydown={keydown} />
+<svelte:window onkeydown={keydown} onpointerdowncapture={(ev) => (touch = ev.pointerType !== 'mouse')} />
 
 <div class="app">
   <header>
@@ -380,6 +430,10 @@
     </div>
     <div class="spacer"></div>
     {#if editor.busy || connecting}<span class="busy">{editor.busy ?? 'Connecting over USB…'}</span>{/if}
+    <button class="turn" aria-label="Run the chain top to bottom" aria-pressed={vertical} onclick={turn} title={vertical ? 'Running top to bottom: turn it to run left to right' : 'Running left to right: turn it to run top to bottom'}>
+      <span class="turn-icon" class:on={vertical} aria-hidden="true">⇥</span><span class="turn-label">{vertical ? 'Top to bottom' : 'Left to right'}</span>
+    </button>
+    <button class="panel-toggle" aria-expanded={panelOpen} onclick={() => (panelOpen = !panelOpen)}>Grid & writes</button>
     <button disabled={!editor.undoStack.length || !!editor.busy || !editor.canEdit} onclick={() => editor.undo()} title="Undo (Ctrl+Z)">Undo</button>
     {#if isLive}
       <button onclick={() => editor.refresh()} disabled={!!editor.busy}>Refresh</button>
@@ -427,6 +481,8 @@
           selected={editor.selected}
           onselect={(id) => editor.select(id)}
           {onaction}
+          {vertical}
+          {touch}
         />
       {:else if !editor.busy}
         <div class="placeholder">
@@ -444,16 +500,23 @@
       </div>
     {/if}
     </div>
-    <aside>
+    <aside class:open={panelOpen}>
+      <button class="panel-close" onclick={() => (panelOpen = false)} aria-label="Close the panel">×</button>
       <h3>Device grid <small>what actually gets written</small></h3>
-      {#if editor.grid}<GridMini grid={editor.grid} catalog={editor.catalog} selected={editor.selected} bind:highlight />{/if}
+      {#if editor.grid}<GridMini grid={editor.grid} catalog={editor.catalog} selected={editor.selected} {vertical} bind:highlight />{/if}
       <h3>Writes</h3>
       <OpLog log={editor.log} />
     </aside>
   </main>
 
   <footer>
-    Hover a connection: <b>+</b> insert · <b>↑ ↓</b> branch · <b>×</b> disconnect. Dashed <b>shunts</b> are grid columns that only carry a wire: <b>×</b> closes one up. Hover a block: <b>+</b> on a side adds a block there · <b>⇄</b> or <b>double-click</b> changes it to another block · <b>×</b> removes it · drag a dot on its left or right edge onto another block to connect · <b>drag the block</b> to move it (dashed targets show where it can go; Esc cancels). Ctrl+Z undoes. Ctrl+scroll or Ctrl +/− zooms; Ctrl+0 fits.
+    {#if touch}
+      Tap a block for its tools, then drag it to move it (dashed targets show where it can go) or drag a dot on its edge onto
+      another block to connect them. Tap a connection to <b>+</b> insert, branch or <b>×</b> disconnect, or a dashed
+      <b>shunt</b> to fill or close it. Pinch to zoom.
+    {:else}
+    Hover a connection: <b>+</b> insert · <b>{vertical ? '← →' : '↑ ↓'}</b> branch · <b>×</b> disconnect. Dashed <b>shunts</b> are grid columns that only carry a wire: <b>×</b> closes one up. Hover a block: <b>+</b> on a side adds a block there · <b>⇄</b> or <b>double-click</b> changes it to another block · <b>×</b> removes it · drag a dot on its {vertical ? 'top or bottom' : 'left or right'} edge onto another block to connect · <b>drag the block</b> to move it (dashed targets show where it can go; Esc cancels). Ctrl+Z undoes. Ctrl+scroll or Ctrl +/− zooms; Ctrl+0 fits.
+    {/if}
   </footer>
 </div>
 
@@ -479,22 +542,43 @@
 {/if}
 
 {#if picker}
-  <BlockPicker catalog={editor.catalog} {used} at={picker.at} avoid={ghostRect} title={pickerTitle(picker.action)} onpick={pick} onclose={() => (picker = null)} />
+  <BlockPicker catalog={editor.catalog} {used} at={picker.at} avoid={ghostRect} {touch} title={pickerTitle(picker.action)} onpick={pick} onclose={() => (picker = null)} />
 {/if}
 
 <style>
   .app {
     height: 100vh;
+    height: 100dvh; /* a phone's visible height, without the part under its browser bars */
     display: flex;
     flex-direction: column;
   }
   header {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 8px 12px;
     padding: 10px 16px;
     border-bottom: 1px solid var(--tile-border);
     background: var(--panel);
+  }
+  header select {
+    min-width: 0;
+    max-width: 100%;
+  }
+  header button {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  .turn-icon {
+    display: inline-block;
+    margin-right: 6px;
+    transition: transform 0.2s;
+  }
+  .turn-icon.on {
+    transform: rotate(90deg);
+  }
+  .panel-toggle,
+  .panel-close {
+    display: none;
   }
   .brand {
     font-weight: 700;
@@ -511,6 +595,9 @@
     display: flex;
     align-items: baseline;
     gap: 8px;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
   }
   .pnum {
     font-family: ui-monospace, monospace;
@@ -564,6 +651,8 @@
     display: grid;
     /* centred top to bottom while it fits; once taller than the view it starts at the top, so all of it scrolls into view */
     align-content: safe center;
+    /* one finger scrolls; a pinch here zooms the chain (see the touch handlers), not the page */
+    touch-action: pan-x pan-y;
   }
   .zoom {
     position: absolute;
@@ -661,5 +750,88 @@
   }
   footer b {
     color: var(--accent);
+  }
+
+  /* fingers: controls at least about 44 px */
+  @media (pointer: coarse) {
+    header button,
+    header select {
+      min-height: 40px;
+    }
+    .zoom button {
+      min-width: 44px;
+      min-height: 44px;
+      font-size: 18px;
+    }
+    .zoom button.level {
+      min-width: 64px;
+      font-size: 13px;
+    }
+  }
+  /* tablets in portrait and phones: the chain gets the whole width; the device grid and the writes open
+     in a panel over its lower part */
+  @media (max-width: 900px) {
+    main {
+      grid-template-columns: minmax(0, 1fr);
+      position: relative;
+    }
+    aside {
+      display: none;
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      max-height: 60%;
+      z-index: 8;
+      border-left: 0;
+      border-top: 1px solid var(--tile-border);
+      box-shadow: 0 -10px 30px rgb(0 0 0 / 0.45);
+    }
+    aside.open {
+      display: block;
+    }
+    .panel-toggle {
+      display: inline-block;
+    }
+    .panel-close {
+      display: block;
+      float: right;
+      min-width: 40px;
+      min-height: 40px;
+      font-size: 18px;
+    }
+    .brand span,
+    .preset .dim {
+      display: none;
+    }
+    header {
+      flex-wrap: wrap;
+      padding: 8px 10px;
+    }
+  }
+  /* phones: the preset menu on its own row, the rest on one row under it */
+  @media (max-width: 600px) {
+    footer,
+    .brand,
+    .turn-label {
+      display: none;
+    }
+    header select {
+      flex: 1 1 100%;
+    }
+    .preset {
+      flex: 1 1 0;
+    }
+    .pname {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .spacer {
+      display: none;
+    }
+    .turn-icon {
+      margin-right: 0;
+      font-size: 17px;
+    }
   }
 </style>

@@ -27,6 +27,24 @@ batch of writes the editor checks the preset number again, and it locks itself i
 from the front panel or anywhere else (it polls every 4 s). Writes go to the edit buffer only. The editor never
 stores presets or switches between them.
 
+### Orientation, phones and tablets
+
+The **⇥** button in the header turns the whole chain so it runs top to bottom instead of left to right, with
+branches and parallel paths side by side. Every tool and drop target turns with it. The choice is kept in the
+browser. A portrait screen opens top to bottom the first time.
+
+With a finger there is no hover, so taps do what hovering does with a mouse:
+
+- **Tap a block** to select it. A toolbar under it changes, removes or adds a block before, after or beside it,
+  and its connection dots appear. Drag a dot to another block to connect them.
+- **Drag a selected block** to move it. Dragging an unselected block scrolls the view instead, as does a second
+  finger, which cancels a drag in progress.
+- **Tap a connection** for insert, branch and disconnect. **Tap a shunt** to insert on it, branch from it or close it up.
+- **Pinch** to zoom. The +/− buttons and the block menu are sized for fingers.
+
+Below 900 px the device grid and the writes move into a panel that **Grid & writes** opens over the lower part of
+the screen. Below 600 px the header shrinks to the preset menu and one row of buttons.
+
 ### Over USB in the browser (Browser Direct, no ForgeFX server)
 
 In Chrome, Edge or Firefox the source menu also offers **over USB in this browser**. ForgeFX's browser build runs

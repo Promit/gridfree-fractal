@@ -9,14 +9,18 @@
     /** Screen box the picker must not cover (the placeholder for the block being added). */
     avoid?: { left: number; top: number; right: number; bottom: number } | null;
     title: string;
+    /** The last input was a finger: no search field focus (it would raise the on-screen keyboard over the list). */
+    touch?: boolean;
     onpick: (b: BlockInfo) => void;
     onclose: () => void;
   }
-  let { catalog, used, at, avoid = null, title, onpick, onclose }: Props = $props();
+  let { catalog, used, at, avoid = null, title, touch = false, onpick, onclose }: Props = $props();
 
   let query = $state('');
   let input: HTMLInputElement;
-  $effect(() => input?.focus());
+  $effect(() => {
+    if (!touch) input?.focus();
+  });
 
   // One row per block type. A type the device has several of (Amp 1, Amp 2, …) opens a submenu of
   // them, as in the official editor: which one is used matters (each instance is its own block on
@@ -45,8 +49,11 @@
   // Beside the placeholder when there is one (right, else left, else below, else above), so the
   // spot the block goes stays in view; otherwise under the pointer. Always inside the window. A side
   // with room for the submenu too, further out, comes first, so the submenu doesn't cover the spot.
-  const W = 300;
-  const H = 420;
+  // no wider or taller than a small screen allows
+  const W = Math.min(300, window.innerWidth - 16);
+  const H = Math.min(420, window.innerHeight - 16);
+  /** Submenu row height: taller for fingers (see the styles). */
+  const ROW = window.matchMedia('(pointer: coarse)').matches ? 45 : 31;
   const M = 8;
   const G = 16;
   const SW = 190; // submenu width
@@ -156,15 +163,16 @@
     const fitsLeft = left >= M;
     const awayLeft = avoid !== null && avoid.left >= pos.left + W; // the picker is left of the placeholder
     const x = awayLeft ? (fitsLeft ? left : right) : fitsRight || !fitsLeft ? right : left;
-    const h = 34 + openFamily.blocks.length * 31;
-    return { left: x, top: Math.max(M, Math.min(open.top - 6, vh - h - M)) };
+    const h = 34 + openFamily.blocks.length * ROW;
+    // on a screen too narrow for it beside the picker, it lies over the picker's edge instead
+    return { left: Math.max(M, Math.min(x, vw - SW - M)), top: Math.max(M, Math.min(open.top - 6, vh - h - M)) };
   });
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="scrim" onclick={onclose}></div>
-<div class="picker" style:left="{pos.left}px" style:top="{pos.top}px">
+<div class="picker" style:left="{pos.left}px" style:top="{pos.top}px" style:width="{W}px" style:max-height="{H}px">
   <div class="head">{title}</div>
   <input bind:this={input} bind:value={query} onkeydown={key} placeholder="Search blocks…" />
   <div class="list" role="menu">
@@ -226,8 +234,6 @@
     overflow: hidden;
   }
   .picker {
-    width: 300px;
-    max-height: 420px;
     display: flex;
     flex-direction: column;
   }
@@ -302,6 +308,17 @@
     color: var(--muted);
     font-size: 15px;
     line-height: 1;
+  }
+  @media (pointer: coarse) {
+    .fam,
+    .inst {
+      padding: 11px 10px;
+      font-size: 15px;
+    }
+    input {
+      font-size: 16px; /* no zoom-in on focus (iOS) */
+      padding: 9px 10px;
+    }
   }
   .none {
     padding: 10px;
