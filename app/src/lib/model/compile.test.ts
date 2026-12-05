@@ -7,7 +7,8 @@ import { SHUNT_BASE } from './types';
 import { gridToChain } from './chain';
 import { compileGrid } from './compile';
 import { applyOps, diffGrids, gridSignature } from './diff';
-import { branchFromEdge, insertAfter, insertBefore, insertOnEdge, parallelTo, type ChainEdit } from './ops';
+import { branchAtShunt, branchFromEdge, connectAll, insertAfter, insertAtShunt, insertBefore, insertOnEdge, parallelTo, replaceBlock, type ChainEdit } from './ops';
+import { findSlots } from './gaps';
 import { MOCK_PRESETS } from '../presets';
 import { mulberry32, randomGrid } from './testing';
 import catalogJson from '../data/fm9-blocks.json';
@@ -94,6 +95,77 @@ describe('compile keeps the preset’s shape', () => {
     expect(res.ok && res.strategy).toBe('compact');
     if (!res.ok) return;
     expect(res.moved.sort()).toEqual([46, 90, 118].sort()); // Comp, Phaser, Drive slide left; Amp onwards stay
+  });
+
+  it('changes a block in its own cell, keeping its connections and moving nothing', () => {
+    const grids: Grid[] = MOCK_PRESETS.filter((p) => p.id !== 'empty').map((p) => p.grid());
+    for (let s = 1; s <= 20; s++) grids.push(randomGrid(mulberry32(s), 6, 14));
+    for (const g of grids) {
+      const c = chainOf(g);
+      const used = new Set(c.blocks.map((b) => b.id));
+      const x = catalog.find((b) => !used.has(b.effectId) && b.family !== 'input' && b.family !== 'output')!;
+      for (const b of c.blocks) {
+        const edit = replaceBlock(c, b.id, x);
+        const res = compile(g, edit);
+        expect(res.ok, `${edit.label}`).toBe(true);
+        if (!res.ok) continue;
+        const after = chainOf(res.grid);
+        expect(after.blocks.find((k) => k.id === x.effectId)!.pos, edit.label).toEqual(b.pos);
+        expect(res.moved, edit.label).toEqual([]);
+        expect(edgeSet(after), edit.label).toEqual(edgeSet(edit.chain));
+        const ops = diffGrids(g, res.grid);
+        expect(gridSignature(applyOps(g, ops, nameOf))).toBe(gridSignature(res.grid));
+        // its own cell is cleared and placed; elsewhere at most a dead-end shunt is tidied away
+        const here = (o: { row?: number; col?: number }) => o.row === b.pos!.row && o.col === b.pos!.col;
+        for (const o of ops) if (o.kind === 'place' || o.kind === 'clear') expect(here(o) || (o.kind === 'clear' && /^Shunt/.test(o.was)), `${edit.label}: ${JSON.stringify(o)}`).toBe(true);
+      }
+    }
+  });
+
+  it('fills a shunt, or branches right above or below it, moving nothing', () => {
+    const grids: Grid[] = MOCK_PRESETS.filter((p) => p.id !== 'empty').map((p) => p.grid());
+    for (let s = 1; s <= 30; s++) grids.push(randomGrid(mulberry32(s), 6, 14));
+    let tried = 0;
+    let merged = 0; // shunts that several inputs run through
+    for (const g of grids) {
+      const c = chainOf(g);
+      const used = new Set(c.blocks.map((b) => b.id));
+      const x = catalog.find((b) => !used.has(b.effectId) && b.family !== 'input' && b.family !== 'output')!;
+      const taken = new Set(c.blocks.map((b) => `${b.pos!.row},${b.pos!.col}`));
+      for (const s of findSlots(c)) {
+        if (!Number.isInteger(s.pos.row)) continue;
+        for (const dir of [0, -1, 1] as const) {
+          const at = { row: s.pos.row + dir, col: s.pos.col };
+          if (at.row < 0 || at.row >= g.rows || taken.has(`${at.row},${at.col}`)) continue;
+          const edit = dir === 0 ? insertAtShunt(c, s.froms, s.to, x, at) : branchAtShunt(c, s.froms, s.to, x, at, dir);
+          const res = compile(g, edit);
+          if (!res.ok) continue; // a branch may not route; the button is hidden then
+          tried++;
+          if (s.froms.length > 1) merged++;
+          expect(chainOf(res.grid).blocks.find((k) => k.id === x.effectId)!.pos, edit.label).toEqual(at);
+          if (dir === 0) expect(res.moved, edit.label).toEqual([]);
+          // everything that ran through the shunt now runs through the new block
+          const after = chainOf(res.grid);
+          for (const p of s.froms) expect(after.edges.some((e) => e.from === p && e.to === x.effectId), edit.label).toBe(true);
+          expect(after.edges.some((e) => e.from === x.effectId && e.to === s.to), edit.label).toBe(true);
+          if (dir === 0) for (const p of s.froms) expect(after.edges.some((e) => e.from === p && e.to === s.to), edit.label).toBe(false);
+        }
+      }
+    }
+    expect(tried).toBeGreaterThan(50);
+    expect(merged).toBeGreaterThan(0);
+  });
+
+  it('connects several at once, and refuses ones already there or that loop back', () => {
+    const grid = MOCK_PRESETS.find((m) => m.id === 'slots')!.grid();
+    const c = chainOf(grid);
+    // what runs into Drive's shunt (Compressor) on to Amp 2 as well, and Amp 1 on to Cab 2
+    const edit = connectAll(c, [{ from: 46, to: 59 }, { from: 58, to: 63 }]);
+    expect(edit.label).toBe('Connect Compressor 1 → Amp 2, Amp 1 → Cab 2');
+    const res = expectShapeKept(grid, edit);
+    expect(res.ok).toBe(true);
+    expect(() => connectAll(c, [{ from: 46, to: 118 }])).toThrow(/already/);
+    expect(() => connectAll(c, [{ from: 62, to: 46 }])).toThrow(/back into itself/);
   });
 
   it('refuses an edit that cannot fit, rather than re-arranging the preset', () => {

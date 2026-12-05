@@ -60,7 +60,10 @@
   });
 
   function key(ev: KeyboardEvent) {
-    if (ev.key === 'Escape') onclose();
+    if (ev.key === 'Escape') {
+      ev.preventDefault(); // handled: nothing else should act on this Esc
+      onclose();
+    }
     if (ev.key === 'Enter') {
       const first = families.find((f) => f.free.length);
       if (first) onpick(first.free[0]);

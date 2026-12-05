@@ -22,9 +22,12 @@
     fit?: { width: number; height: number };
     /** Where a block can be dragged to, worked out when a drag starts. No dragging without it. */
     moveOptions?: (block: number) => MovePlan[];
+    /** The selected block, drawn outlined. A click on a block selects it (no unlock needed), Esc clears it. */
+    selected?: number | null;
+    onselect?: (block: number | null) => void;
     onaction: (action: ChainAction, at: { x: number; y: number }) => void;
   }
-  let { layout, chain, catalog, canEdit, highlight = $bindable(null), ghost = null, gaps = new Map(), canAdd = () => true, fit, moveOptions, onaction }: Props = $props();
+  let { layout, chain, catalog, canEdit, highlight = $bindable(null), ghost = null, gaps = new Map(), canAdd = () => true, fit, moveOptions, selected = null, onselect, onaction }: Props = $props();
 
   const CW = 196; // column pitch
   const CH = 124; // row pitch
@@ -105,7 +108,10 @@
   });
   const span = (a: number, b: number) => (a === b ? `${a}` : `${a}–${b}`);
 
+  const nameOf = (id: number) => chain.blocks.find((b) => b.id === id)?.name ?? `#${id}`;
   const isGhostEdge = (e: Edge) => ghost !== null && (e.from === ghost || e.to === ghost);
+  /** The piece out of a shunt that several inputs run through: it is all of theirs, so no one connection's actions. */
+  const isSharedEdge = (e: Edge) => (gaps.get(e.from)?.froms.length ?? 0) > 1;
   const edgeLit = (e: Edge, i: number) => hoverEdge === i || (highlight !== null && (e.from === highlight || e.to === highlight));
 
   function act(a: ChainAction, ev: MouseEvent) {
@@ -156,8 +162,9 @@
     const r = canvas.getBoundingClientRect();
     return { x: (ev.clientX - r.left) / scale, y: (ev.clientY - r.top) / scale };
   };
+  // A press that ends without moving is a click: it selects the block. Only an unlocked preset drags.
   function pressBlock(id: number, ev: PointerEvent) {
-    if (!canEdit || !moveOptions || ev.button !== 0 || (ev.target as HTMLElement).closest('.b, .port')) return;
+    if (ev.button !== 0 || (ev.target as HTMLElement).closest('.b, .port')) return;
     press = { id, x: ev.clientX, y: ev.clientY, at: toCanvas(ev) };
     window.addEventListener('pointermove', pressMove);
     window.addEventListener('pointerup', pressUp, { once: true });
@@ -167,6 +174,7 @@
     const at = toCanvas(ev);
     let m = move;
     if (!m) {
+      if (!canEdit || !moveOptions) return;
       const n = layout.nodes.get(press.id);
       if (!n || Math.hypot(ev.clientX - press.x, ev.clientY - press.y) < 6) return;
       const options = (moveOptions?.(press.id) ?? []).filter((p): p is Okay => p.ok);
@@ -187,12 +195,19 @@
   }
   function pressUp(ev: PointerEvent) {
     const m = move;
+    const p = press;
     endMove();
-    if (!m || m.hover === null) return;
+    if (!m) {
+      if (p) onselect?.(p.id);
+      return;
+    }
+    if (m.hover === null) return;
     onaction({ kind: 'move', block: m.id, target: m.options[m.hover].target }, { x: ev.clientX, y: ev.clientY });
   }
   function keydown(ev: KeyboardEvent) {
-    if (ev.key === 'Escape' && (move || press)) endMove();
+    if (ev.key !== 'Escape' || ev.defaultPrevented) return;
+    if (move || press) endMove();
+    else onselect?.(null);
   }
 
   const BAR = 14; // thickness of a bar target
@@ -251,7 +266,7 @@
     {#each layout.edges as e, i (`${e.from}>${e.to}`)}
       {@const d = pathD(e.points)}
       <path {d} class="wire" class:lit={edgeLit(e, i)} class:ghost={isGhostEdge(e)} />
-      {#if !isGhostEdge(e)}
+      {#if !isGhostEdge(e) && !isSharedEdge(e)}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <path
           {d}
@@ -294,6 +309,7 @@
         class:loose
         class:grab={canEdit && !!moveOptions}
         class:lifted={move?.id === n.id}
+        class:selected={selected === n.id}
         data-block={n.id}
         style:left="{px(n.x) - BW / 2}px"
         style:top="{py(n.y) - BH / 2}px"
@@ -303,6 +319,11 @@
         onmouseenter={() => !move && enterBlock(n.id)}
         onmouseleave={leaveBlock}
         onpointerdown={(ev) => pressBlock(n.id, ev)}
+        ondblclick={(ev) => {
+          // the same as its ⇄ button: change it to another block
+          if (!canEdit || drag || move || (ev.target as HTMLElement).closest('.b, .port')) return;
+          act({ kind: 'replace', block: n.id }, ev);
+        }}
       >
         <div class="title">{bi?.label ?? b.name.replace(/\s*\d+$/, '')}</div>
         <div class="sub">
@@ -327,6 +348,7 @@
           {#if !hasOut(n.id) && canAdd(after)}
             <button class="b add after" title="Insert a block after" onclick={(ev) => act(after, ev)}>+</button>
           {/if}
+          <button class="b change" title="Change to another block, in the same cell with the same connections" onclick={(ev) => act({ kind: 'replace', block: n.id }, ev)}>⇄</button>
           <button class="b remove" title="Remove block" onclick={(ev) => act({ kind: 'remove', block: n.id }, ev)}>×</button>
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div class="port in" title="Drag onto a block to connect it into this one" onpointerdown={(ev) => startDrag(n.id, -1, ev)}></div>
@@ -339,6 +361,8 @@
 
   {#each slotGroups as sg (sg.key)}
     {@const total = sg.slots.reduce((t, g) => t + g.count, 0)}
+    <!-- the label counts columns only: a stacked tile is already as tall as its rows (and stacked ones span the same columns) -->
+    {@const wide = sg.slots[0].count}
     {@const rows = sg.slots.map((g) => g.pos.row + 1)}
     {@const c0 = sg.slots[0].pos.col + 1}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -351,11 +375,40 @@
       onmouseenter={() => enterBlock(sg.key)}
       onmouseleave={leaveBlock}
     >
-      <div class="title">{total === 1 ? 'Shunt' : `${total} shunts`}</div>
+      <div class="title">{wide === 1 ? 'Shunt' : `${wide} shunts`}</div>
       <div class="sub">
         <span class="pos">{rows.map((r) => 'r' + r).join(', ')} c{span(c0, c0 + sg.slots[0].count - 1)}</span>
       </div>
+      <!-- one lane per shunt row: where a connection drag can be dropped, with that row's ports.
+           Out of a shunt: what runs through it goes on to the block too. Into it: on to its block. -->
+      {#each sg.slots as g (g.id)}
+        <div class="lane" data-block={g.id} style:top="{py(layout.nodes.get(g.id)?.y ?? sg.y0) - py(sg.y0) - 2}px" style:height="{BH}px">
+          {#if canEdit && hoverBlock === sg.key && !drag && !move}
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <div class="port in" title="Drag onto a block to feed it into this shunt, on to {nameOf(g.to)}" onpointerdown={(ev) => startDrag(g.id, -1, ev)}></div>
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <div class="port out" title="Drag onto a block to send what runs through this shunt to it too" onpointerdown={(ev) => startDrag(g.id, 1, ev)}></div>
+          {/if}
+        </div>
+      {/each}
       {#if canEdit && hoverBlock === sg.key && !drag && !move}
+        <!-- the wire's own adds, aimed at this shunt's cell or the cell right above or below it;
+             a stacked tile gets a + on each of its rows, and the branches on its outer ones -->
+        {#each sg.slots as g, k (g.id)}
+          {@const fill: ChainAction = { kind: 'shunt', froms: g.froms, to: g.to, dir: 0, at: g.pos }}
+          {@const up: ChainAction = { kind: 'shunt', froms: g.froms, to: g.to, dir: -1, at: { row: g.pos.row - 1, col: g.pos.col } }}
+          {@const down: ChainAction = { kind: 'shunt', froms: g.froms, to: g.to, dir: 1, at: { row: g.pos.row + 1, col: g.pos.col } }}
+          {@const mid = py(layout.nodes.get(g.id)?.y ?? sg.y0) - py(sg.y0) + BH / 2}
+          {#if canAdd(fill)}
+            <button class="b add fill" style:top="{mid - 12}px" title="Insert a block in this shunt" onclick={(ev) => act(fill, ev)}>+</button>
+          {/if}
+          {#if k === 0 && canAdd(up)}
+            <button class="b add above" title="Add a parallel branch above" onclick={(ev) => act(up, ev)}>+</button>
+          {/if}
+          {#if k === sg.slots.length - 1 && canAdd(down)}
+            <button class="b add below" title="Add a parallel branch below" onclick={(ev) => act(down, ev)}>+</button>
+          {/if}
+        {/each}
         <button
           class="b remove"
           title="Close up {total === 1 ? 'this shunt' : 'these shunts'}, moving as few blocks as possible"
@@ -471,6 +524,13 @@
   .block.loose {
     opacity: 0.85;
   }
+  .block.selected {
+    border-color: var(--accent);
+    box-shadow:
+      0 0 0 2px var(--accent),
+      0 0 0 6px color-mix(in srgb, var(--accent) 25%, transparent),
+      0 6px 18px rgba(0, 0, 0, 0.45);
+  }
   .block.slot {
     background: transparent;
     border: 2px dashed var(--tile-border);
@@ -478,6 +538,11 @@
   }
   .block.slot .title {
     font-weight: 500;
+  }
+  .lane {
+    position: absolute;
+    left: -1px;
+    right: -1px;
   }
   .block.ghost {
     background: color-mix(in srgb, var(--accent) 8%, transparent);
@@ -565,6 +630,9 @@
     left: 5px;
     bottom: 4px;
   }
+  .add.fill {
+    left: calc(50% - 12px);
+  }
   .add.after {
     right: 5px;
     bottom: 4px;
@@ -580,6 +648,13 @@
   }
   .remove:hover {
     background: var(--danger);
+  }
+  .change {
+    right: 29px;
+    top: 4px;
+    width: 20px;
+    height: 20px;
+    font-size: 12px;
   }
   /* connection ports: on the left and right edges, where wires meet the tile */
   .port {

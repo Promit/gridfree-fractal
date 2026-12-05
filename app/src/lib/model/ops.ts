@@ -46,6 +46,39 @@ export function branchFromEdge(chain: Chain, edge: Edge, info: BlockInfo, dir: -
   return { chain: { blocks: [...chain.blocks, blockOf(info)], edges: dedupe(edges) }, hints, label: `Branch ${dir < 0 ? 'up' : 'down'}: ${info.name}` };
 }
 
+/**
+ * X in a shunt's place, at `at`: every input whose signal runs through the shunt into b goes into
+ * X instead, and X into b. With one input that is a plain insert on its connection; with several, X
+ * gets what the shunt mixed, as a block put in that cell on the device would.
+ */
+export function insertAtShunt(chain: Chain, froms: number[], to: number, info: BlockInfo, at: GridPos): ChainEdit {
+  assertNew(chain, info);
+  const edges = chain.edges.filter((e) => !(e.to === to && froms.includes(e.from)));
+  edges.push(...froms.map((p) => ({ from: p, to: info.effectId })), { from: info.effectId, to });
+  return { chain: { blocks: [...chain.blocks, blockOf(info)], edges }, hints: new Map([[info.effectId, { ...at }]]), label: `Insert ${info.name}` };
+}
+
+/** X beside a shunt, at `at` (the cell above or below it): fed by every input running through it, into b, alongside it. */
+export function branchAtShunt(chain: Chain, froms: number[], to: number, info: BlockInfo, at: GridPos, dir: -1 | 1): ChainEdit {
+  assertNew(chain, info);
+  const edges = [...chain.edges, ...froms.map((p) => ({ from: p, to: info.effectId })), { from: info.effectId, to }];
+  return {
+    chain: { blocks: [...chain.blocks, blockOf(info)], edges: dedupe(edges) },
+    hints: new Map([[info.effectId, { ...at, dir }]]),
+    label: `Branch ${dir < 0 ? 'up' : 'down'}: ${info.name}`
+  };
+}
+
+/** New connections, all at once (refused if any would loop back). */
+export function connectAll(chain: Chain, edges: Edge[]): ChainEdit {
+  const name = (id: number) => chain.blocks.find((b) => b.id === id)?.name ?? `#${id}`;
+  for (const { from, to } of edges)
+    if (from === to || reaches(chain, to, from)) throw new Error(`${name(from)} → ${name(to)} would feed the signal back into itself`);
+  const fresh = edges.filter((e) => !chain.edges.some((f) => sameEdge(e, f)));
+  if (!fresh.length) throw new Error('Those are connected already');
+  return { chain: { blocks: chain.blocks, edges: dedupe([...chain.edges, ...fresh]) }, hints: new Map(), label: `Connect ${fresh.map((e) => `${name(e.from)} → ${name(e.to)}`).join(', ')}` };
+}
+
 /** X in parallel with block B: same inputs, same outputs. */
 export function parallelTo(chain: Chain, blockId: number, info: BlockInfo, dir: -1 | 1): ChainEdit {
   assertNew(chain, info);
@@ -94,6 +127,18 @@ export function removeBlock(chain: Chain, blockId: number): ChainEdit {
   return { chain: { blocks: rest.blocks, edges: dedupe([...rest.edges, ...bridges]) }, hints: new Map(), label: `Remove ${name}` };
 }
 
+/** X in place of B: the same cell and the same connections, a different block (B's settings go with it). */
+export function replaceBlock(chain: Chain, blockId: number, info: BlockInfo): ChainEdit {
+  assertNew(chain, info);
+  const old = chain.blocks.find((b) => b.id === blockId);
+  if (!old) throw new Error(`#${blockId} is not in the preset`);
+  const swap = (n: number) => (n === blockId ? info.effectId : n);
+  const blocks = chain.blocks.map((b) => (b.id === blockId ? { ...blockOf(info), pos: old.pos } : b));
+  const hints = new Map<number, Hint>();
+  if (old.pos) hints.set(info.effectId, { ...old.pos });
+  return { chain: { blocks, edges: chain.edges.map((e) => ({ from: swap(e.from), to: swap(e.to) })) }, hints, label: `Change ${old.name} to ${info.name}` };
+}
+
 /** Start a chain from nothing: Input → Output. */
 export function seedChain(input: BlockInfo, output: BlockInfo, rows: number): ChainEdit {
   const mid = rows === 6 ? 2 : 1;
@@ -105,13 +150,6 @@ export function seedChain(input: BlockInfo, output: BlockInfo, rows: number): Ch
     ]),
     label: `Start chain: ${input.name} → ${output.name}`
   };
-}
-
-/** New connection from → to (refused if it would loop back). */
-export function connect(chain: Chain, from: number, to: number): ChainEdit {
-  const name = (id: number) => chain.blocks.find((b) => b.id === id)?.name ?? `#${id}`;
-  if (from === to || reaches(chain, to, from)) throw new Error(`${name(from)} → ${name(to)} would feed the signal back into itself`);
-  return { chain: { blocks: chain.blocks, edges: dedupe([...chain.edges, { from, to }]) }, hints: new Map(), label: `Connect ${name(from)} → ${name(to)}` };
 }
 
 /** Delete one connection. */

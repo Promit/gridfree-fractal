@@ -15,11 +15,14 @@ export interface SpareColumn {
   pos: GridPos;
 }
 
-/** All the spare columns on one connection, shown as one slot. */
+/** All the spare columns before one block, shown as one slot. */
 export interface Gap {
   /** Negative, so it never clashes with a block's effect id. */
   id: number;
+  /** The input it is counted from: the latest one (the slot sits on that connection). */
   from: number;
+  /** Every input of `to` whose signal runs through these columns (all of them: each sits further left). */
+  froms: number[];
   to: number;
   /** The first spare column; the slot covers `count` columns from there. */
   pos: GridPos;
@@ -54,13 +57,14 @@ export function findSlots(chain: Chain): Gap[] {
     const rows = Array.from({ length: lastRow + 1 }, (_, r) => r).sort((p, q) => Math.abs(p - at.row) - Math.abs(q - at.row));
     const row = [at.row, pos.get(from)!.row, ...rows].find(free) ?? at.row + 0.5;
     for (let k = 0; k < spare; k++) taken.add(`${row},${latest + 1 + k}`);
-    slots.push({ id: -(b.id + 1), from, to: b.id, pos: { row, col: latest + 1 }, count: spare });
+    slots.push({ id: -(b.id + 1), from, froms: ps, to: b.id, pos: { row, col: latest + 1 }, count: spare });
   }
   return slots;
 }
 
 export interface GappedChain {
-  /** The chain with every slot as a pseudo-block (family 'gap') on its connection, for layout. */
+  /** The chain with every slot as a pseudo-block (family 'gap'), for layout. Every input of its
+   *  block runs through it, as on the device: what reaches the block passes those columns. */
   chain: Chain;
   gaps: Map<number, Gap>;
 }
@@ -72,13 +76,14 @@ export function withGaps(chain: Chain): GappedChain {
   let edges: Edge[] = [...chain.edges];
   for (const g of slots) {
     blocks.push({ id: g.id, name: 'Shunt', family: 'gap', pos: g.pos });
-    edges = edges.filter((e) => !(e.from === g.from && e.to === g.to));
-    edges.push({ from: g.from, to: g.id }, { from: g.id, to: g.to });
+    edges = edges.filter((e) => !(e.to === g.to && g.froms.includes(e.from)));
+    edges.push(...g.froms.map((p) => ({ from: p, to: g.id })), { from: g.id, to: g.to });
   }
   return { chain: { blocks, edges }, gaps: new Map(slots.map((g) => [g.id, g])) };
 }
 
-/** The real connection a laid-out edge belongs to (edges into or out of a slot belong to the one it sits on). */
+/** The real connection a laid-out edge belongs to. Into a slot: from that input to the slot's block.
+ *  Out of a slot: the one it is counted from (when several run through it, that piece is all of theirs). */
 export function realEdge(e: Edge, gaps: Map<number, Gap>): Edge {
   return { from: gaps.get(e.from)?.from ?? e.from, to: gaps.get(e.to)?.to ?? e.to };
 }

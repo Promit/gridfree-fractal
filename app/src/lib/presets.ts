@@ -58,7 +58,9 @@ export const MOCK_PRESETS: MockPreset[] = [
     id: 'slots',
     label: 'FM9 · Shunts: wide and stacked (synthetic)',
     grid: () =>
-      placed('Slots', [[IN, 2, 0], [COMP, 2, 1], [DRV, 2, 4], [AMP1, 1, 5], [AMP2, 3, 5], [CAB1, 1, 7], [CAB2, 3, 7], [PEQ, 2, 8], [OUT, 2, 9]], [
+      // a wide shunt (r3 c3–4, before Drive), and two on neighbouring rows (r2 and r3, c7–8, before
+      // the Cabs) that the view stacks into one tile
+      placed('Slots', [[IN, 2, 0], [COMP, 2, 1], [DRV, 2, 4], [AMP1, 1, 5], [AMP2, 2, 5], [CAB1, 1, 8], [CAB2, 2, 8], [PEQ, 2, 9], [OUT, 2, 10]], [
         [IN, COMP], [COMP, DRV], [DRV, AMP1], [DRV, AMP2], [AMP1, CAB1], [AMP2, CAB2], [CAB1, PEQ], [CAB2, PEQ], [PEQ, OUT]
       ])
   },

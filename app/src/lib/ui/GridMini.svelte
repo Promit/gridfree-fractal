@@ -7,8 +7,10 @@
     grid: Grid;
     catalog: BlockInfo[];
     highlight?: number | null;
+    /** The selected block, outlined. */
+    selected?: number | null;
   }
-  let { grid, catalog, highlight = $bindable(null) }: Props = $props();
+  let { grid, catalog, highlight = $bindable(null), selected = null }: Props = $props();
 
   const W = 18;
   const H = 18;
@@ -50,7 +52,7 @@
       {@const fam = familyOf(cell.effectId, cell.name, catalog)}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <g onmouseenter={() => (highlight = cell.effectId)} onmouseleave={() => (highlight = null)}>
-        <rect x={cx(cell.col)} y={cy(cell.row)} width={W} height={H} rx="3" fill={familyColor(fam)} class="cell" class:hot={highlight === cell.effectId} />
+        <rect x={cx(cell.col)} y={cy(cell.row)} width={W} height={H} rx="3" fill={familyColor(fam)} class="cell" class:hot={highlight === cell.effectId} class:selected={selected === cell.effectId} />
         <text x={cx(cell.col) + W / 2} y={cy(cell.row) + H / 2 + 3} class="lbl">{abbrev(cell.name)}</text>
         <title>{cell.name} · r{cell.row + 1}c{cell.col + 1}</title>
       </g>
@@ -87,6 +89,11 @@
     opacity: 1;
     stroke: #fff;
     stroke-width: 1.5;
+  }
+  .cell.selected {
+    opacity: 1;
+    stroke: var(--accent);
+    stroke-width: 2.5;
   }
   .lbl {
     font-size: 7.5px;

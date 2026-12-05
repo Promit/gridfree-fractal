@@ -39,13 +39,29 @@ export class Editor {
   layout = $derived(this.gapped ? computeLayout(this.gapped.chain) : null);
   canEdit = $derived(this.device?.kind === 'mock' || (this.unlockedPreset !== null && this.preset?.number === this.unlockedPreset));
 
+  /** The block the user selected, by effect id. Nothing acts on it yet (there is no block editing),
+   *  but it is kept right: it follows the block wherever it moves, and clears when the block leaves
+   *  the preset, the preset changes, or another device is opened. Selecting needs no unlock. */
+  selected = $state<number | null>(null);
+  selection = $derived(this.selected === null ? null : (this.chain?.blocks.find((b) => b.id === this.selected) ?? null));
+
+  select(id: number | null) {
+    this.selected = id !== null && this.chain?.blocks.some((b) => b.id === id) ? id : null;
+  }
+
+  /** Take on a new grid, dropping the selection if its block is gone. */
+  #setGrid(grid: Grid | null) {
+    this.grid = grid;
+    if (this.selected !== null && !this.chain?.blocks.some((b) => b.id === this.selected)) this.selected = null;
+  }
+
   #events: EventSource | null = null;
   #poll: ReturnType<typeof setInterval> | null = null;
 
   async open(device: Device) {
     this.#stopLive();
     this.device = device;
-    this.grid = null;
+    this.#setGrid(null);
     this.preset = null;
     this.error = null;
     this.unlockedPreset = null;
@@ -67,8 +83,9 @@ export class Editor {
     const work = async () => {
       const [preset, grid] = [await dev.preset(), await dev.readGrid()];
       if (this.device !== dev) return;
+      if (this.preset && preset.number !== this.preset.number) this.selected = null;
       this.preset = preset;
-      this.grid = grid;
+      this.#setGrid(grid);
     };
     if (inner) await work();
     else await this.#run('Reading grid…', work);
@@ -78,19 +95,19 @@ export class Editor {
     this.unlockedPreset = on ? (this.preset?.number ?? null) : null;
   }
 
-  /** Compile an edited chain to the grid, write the difference, then read back and verify. */
-  async apply(edit: ChainEdit) {
+  /** Compile an edited chain to the grid, write the difference, then read back and verify. True when it all landed. */
+  async apply(edit: ChainEdit): Promise<boolean> {
     const before = this.grid;
-    if (!before) return;
+    if (!before) return false;
     const compiled = compileGrid(edit.chain, { rows: before.rows, cols: before.cols, model: before.model, name: before.name, prev: before, hints: edit.hints });
     if (!compiled.ok) {
       this.error = `${edit.label}: ${compiled.error}`;
-      return;
+      return false;
     }
     const nameOf = (id: number) => this.chain?.blocks.find((b) => b.id === id)?.name ?? `#${id}`;
-    if (await this.#write(edit.label, compiled.grid, { strategy: compiled.strategy, moved: compiled.moved.map(nameOf) })) {
-      this.undoStack = [...this.undoStack, { label: edit.label, grid: before }].slice(-30);
-    }
+    if (!(await this.#write(edit.label, compiled.grid, { strategy: compiled.strategy, moved: compiled.moved.map(nameOf) }))) return false;
+    this.undoStack = [...this.undoStack, { label: edit.label, grid: before }].slice(-30);
+    return true;
   }
 
   /** Write a grid worked out elsewhere (closing a slot), with undo like any edit. */
@@ -139,7 +156,7 @@ export class Editor {
         }
       }
       // show the result right away; the read-back below replaces it with what the device really holds
-      this.grid = target;
+      this.#setGrid(target);
       try {
         for (const op of ops) {
           await dev.write(op);

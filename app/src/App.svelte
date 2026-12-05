@@ -8,7 +8,7 @@
   import { computeLayout } from './lib/model/layout';
   import { compileGrid } from './lib/model/compile';
   import { diffGrids } from './lib/model/diff';
-  import { branchFromEdge, connect, insertAfter, insertBefore, insertOnEdge, parallelTo, removeBlock, removeEdge, seedChain } from './lib/model/ops';
+  import { branchAtShunt, branchFromEdge, connectAll, insertAfter, insertAtShunt, insertBefore, insertOnEdge, parallelTo, removeBlock, removeEdge, replaceBlock, seedChain } from './lib/model/ops';
   import { needsPicker, type ChainAction } from './lib/ui/actions';
   import type { ChainEdit } from './lib/model/ops';
   import { closeGaps, withGaps } from './lib/model/gaps';
@@ -50,7 +50,13 @@
       if (needsPicker(action)) picker = { action, at };
       else if (action.kind === 'remove') void editor.apply(removeBlock(chain, action.block));
       else if (action.kind === 'disconnect') void editor.apply(removeEdge(chain, action.edge));
-      else if (action.kind === 'connect') void editor.apply(connect(chain, action.from, action.to));
+      else if (action.kind === 'connect') {
+        // a shunt stands for what runs through it: out of one, every input it carries; into one, on to its block
+        const gaps = editor.gapped?.gaps;
+        const sources = gaps?.get(action.from)?.froms ?? [action.from];
+        const target = gaps?.get(action.to)?.to ?? action.to;
+        void editor.apply(connectAll(chain, sources.map((from) => ({ from, to: target }))));
+      }
       else if (action.kind === 'closeGap') closeSlots(action.gaps);
       else if (action.kind === 'move') moveBlock(action.block, action.target);
       else if (action.kind === 'seed') {
@@ -66,9 +72,11 @@
   function editFor(a: ChainAction, chain: Chain, b: BlockInfo): ChainEdit | null {
     if (a.kind === 'insert') return insertOnEdge(chain, a.edge, b);
     if (a.kind === 'branch') return branchFromEdge(chain, a.edge, b, a.dir);
+    if (a.kind === 'shunt') return a.dir === 0 ? insertAtShunt(chain, a.froms, a.to, b, a.at) : branchAtShunt(chain, a.froms, a.to, b, a.at, a.dir);
     if (a.kind === 'parallel') return parallelTo(chain, a.block, b, a.dir);
     if (a.kind === 'before') return insertBefore(chain, a.block, b);
     if (a.kind === 'after') return insertAfter(chain, a.block, b);
+    if (a.kind === 'replace') return replaceBlock(chain, a.block, b);
     return null;
   }
 
@@ -138,11 +146,16 @@
     try {
       const edit = editFor(a, chain, b);
       if (!edit) return;
+      // a selected block that is changed stays selected as the block that replaces it
+      const follow = a.kind === 'replace' && editor.selected === a.block;
+      const apply = async () => {
+        if ((await editor.apply(edit)) && follow) editor.select(b.effectId);
+      };
       // Adds normally push blocks along their row; one that only fits by sliding blocks left asks first.
       const grid = editor.grid;
       const res = grid && compileGrid(edit.chain, { rows: grid.rows, cols: grid.cols, model: grid.model, name: grid.name, prev: grid, hints: edit.hints });
       if (!grid || !res || !res.ok || res.strategy !== 'compact' || res.moved.length <= 1) {
-        void editor.apply(edit);
+        void apply();
         return;
       }
       const writes = diffGrids(grid, res.grid).length;
@@ -151,7 +164,7 @@
         title: `Move ${res.moved.length} blocks on the device?`,
         detail: `${edit.label} only fits by sliding ${listNames(res.moved.map(nameOf))} into spare columns: ${writes} writes${time}. Rows and order are kept, and so are block settings.`,
         yes: `Move ${res.moved.length} blocks`,
-        run: () => void editor.apply(edit)
+        run: () => void apply()
       };
     } catch (e) {
       editor.error = (e as Error).message;
@@ -229,6 +242,10 @@
         return `Insert before ${nameOf(a.block)}`;
       case 'after':
         return `Insert after ${nameOf(a.block)}`;
+      case 'replace':
+        return `Change ${nameOf(a.block)} to…`;
+      case 'shunt':
+        return a.dir === 0 ? `Insert in the shunt before ${nameOf(a.to)}` : `New branch ${a.dir < 0 ? 'above' : 'below'} the shunt before ${nameOf(a.to)}`;
       default:
         return 'Add block';
     }
@@ -238,7 +255,10 @@
   const isLive = $derived(editor.device?.kind === 'live');
 
   function keydown(ev: KeyboardEvent) {
-    if (confirmBox && ev.key === 'Escape') confirmBox = null;
+    if (confirmBox && ev.key === 'Escape') {
+      ev.preventDefault(); // handled: the chain view leaves the selection alone
+      confirmBox = null;
+    }
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z' && !picker && !confirmBox) {
       ev.preventDefault();
       void editor.undo();
@@ -285,7 +305,16 @@
   {/if}
 
   <main>
-    <section class="stage" bind:clientWidth={stageW} bind:clientHeight={stageH}>
+    <!-- a press anywhere on the stage but a block or a button clears the selection (a shunt is not selectable) -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <section
+      class="stage"
+      bind:clientWidth={stageW}
+      bind:clientHeight={stageH}
+      onpointerdown={(ev) => {
+        if (ev.button === 0 && !(ev.target as HTMLElement).closest('.block:not(.slot), .edge-bar, button, .port')) editor.select(null);
+      }}
+    >
       {#if editor.layout && editor.chain}
         <ChainView
           layout={preview?.layout ?? editor.layout}
@@ -298,6 +327,8 @@
           canEdit={editor.canEdit && !editor.busy && !picker}
           bind:highlight
           fit={{ width: stageW, height: stageH }}
+          selected={editor.selected}
+          onselect={(id) => editor.select(id)}
           {onaction}
         />
       {:else if !editor.busy}
@@ -306,14 +337,14 @@
     </section>
     <aside>
       <h3>Device grid <small>what actually gets written</small></h3>
-      {#if editor.grid}<GridMini grid={editor.grid} catalog={editor.catalog} bind:highlight />{/if}
+      {#if editor.grid}<GridMini grid={editor.grid} catalog={editor.catalog} selected={editor.selected} bind:highlight />{/if}
       <h3>Writes</h3>
       <OpLog log={editor.log} />
     </aside>
   </main>
 
   <footer>
-    Hover a connection: <b>+</b> insert · <b>↑ ↓</b> branch · <b>×</b> disconnect. Dashed <b>shunts</b> are grid columns that only carry a wire: <b>×</b> closes one up. Hover a block: <b>+</b> on a side adds a block there · <b>×</b> removes it · drag a dot on its left or right edge onto another block to connect · <b>drag the block</b> to move it (dashed targets show where it can go; Esc cancels). Ctrl+Z undoes.
+    Hover a connection: <b>+</b> insert · <b>↑ ↓</b> branch · <b>×</b> disconnect. Dashed <b>shunts</b> are grid columns that only carry a wire: <b>×</b> closes one up. Hover a block: <b>+</b> on a side adds a block there · <b>⇄</b> or <b>double-click</b> changes it to another block · <b>×</b> removes it · drag a dot on its left or right edge onto another block to connect · <b>drag the block</b> to move it (dashed targets show where it can go; Esc cancels). Ctrl+Z undoes.
   </footer>
 </div>
 
