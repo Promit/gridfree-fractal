@@ -551,6 +551,7 @@
   /* block buttons sit just inside the tile, on the side they act on */
   .b {
     position: absolute;
+    z-index: 1; /* above the ports' grab areas */
   }
   .add.above {
     left: calc(50% - 12px);
@@ -591,6 +592,23 @@
     background: var(--accent);
     border: 3px solid var(--bg);
     cursor: crosshair;
+  }
+  /* a grab area well beyond the dot, reaching out over the wire more than into the tile, so the
+     pointer doesn't slip off onto the wire's own hover */
+  .port::before {
+    content: '';
+    position: absolute;
+    top: -11px;
+    bottom: -11px;
+    border-radius: 50%;
+  }
+  .port.in::before {
+    left: -16px;
+    right: -6px;
+  }
+  .port.out::before {
+    left: -6px;
+    right: -16px;
   }
   .port:hover {
     transform: scale(1.25);
