@@ -1,0 +1,136 @@
+{
+ "model": "axe3",
+ "name": "Killing (D)",
+ "rows": 6,
+ "cols": 14,
+ "cells": [
+  {
+   "row": 0,
+   "col": 0,
+   "effectId": 37,
+   "name": "Input 1",
+   "isShunt": false,
+   "routeFlag": 0,
+   "fromRows": []
+  },
+  {
+   "row": 1,
+   "col": 0,
+   "effectId": 186,
+   "name": "Return 1",
+   "isShunt": false,
+   "routeFlag": 0,
+   "fromRows": []
+  },
+  {
+   "row": 0,
+   "col": 1,
+   "effectId": 110,
+   "name": "Pitch 1",
+   "isShunt": false,
+   "routeFlag": 1,
+   "fromRows": [
+    0
+   ]
+  },
+  {
+   "row": 1,
+   "col": 1,
+   "effectId": 58,
+   "name": "Amp 1",
+   "isShunt": false,
+   "routeFlag": 2,
+   "fromRows": [
+    1
+   ]
+  },
+  {
+   "row": 0,
+   "col": 2,
+   "effectId": 1024,
+   "name": "Shunt 1",
+   "isShunt": true,
+   "routeFlag": 1,
+   "fromRows": [
+    0
+   ]
+  },
+  {
+   "row": 1,
+   "col": 2,
+   "effectId": 62,
+   "name": "Cab 1",
+   "isShunt": false,
+   "routeFlag": 2,
+   "fromRows": [
+    1
+   ]
+  },
+  {
+   "row": 0,
+   "col": 3,
+   "effectId": 82,
+   "name": "Flanger 1",
+   "isShunt": false,
+   "routeFlag": 1,
+   "fromRows": [
+    0
+   ]
+  },
+  {
+   "row": 1,
+   "col": 3,
+   "effectId": 50,
+   "name": "GEQ 1",
+   "isShunt": false,
+   "routeFlag": 2,
+   "fromRows": [
+    1
+   ]
+  },
+  {
+   "row": 0,
+   "col": 4,
+   "effectId": 118,
+   "name": "Drive 1",
+   "isShunt": false,
+   "routeFlag": 1,
+   "fromRows": [
+    0
+   ]
+  },
+  {
+   "row": 1,
+   "col": 4,
+   "effectId": 70,
+   "name": "Delay 1",
+   "isShunt": false,
+   "routeFlag": 2,
+   "fromRows": [
+    1
+   ]
+  },
+  {
+   "row": 0,
+   "col": 5,
+   "effectId": 182,
+   "name": "Send 1",
+   "isShunt": false,
+   "routeFlag": 1,
+   "fromRows": [
+    0
+   ]
+  },
+  {
+   "row": 1,
+   "col": 5,
+   "effectId": 42,
+   "name": "Output 1",
+   "isShunt": false,
+   "routeFlag": 2,
+   "fromRows": [
+    1
+   ]
+  }
+ ]
+}

@@ -12,6 +12,7 @@
   import { needsPicker, type ChainAction } from './lib/ui/actions';
   import type { ChainEdit } from './lib/model/ops';
   import { closeGaps, withGaps } from './lib/model/gaps';
+  import { moveOptions, planMove, type MoveTarget } from './lib/model/move';
   import ChainView from './lib/ui/ChainView.svelte';
   import BlockPicker from './lib/ui/BlockPicker.svelte';
   import GridMini from './lib/ui/GridMini.svelte';
@@ -40,6 +41,7 @@
   });
 
   const nameOf = (id: number) => editor.chain?.blocks.find((b) => b.id === id)?.name ?? `#${id}`;
+  const listNames = (ns: string[]) => (ns.length < 2 ? ns.join('') : `${ns.slice(0, -1).join(', ')} and ${ns.at(-1)}`);
 
   function onaction(action: ChainAction, at: { x: number; y: number }) {
     const chain = editor.chain;
@@ -50,6 +52,7 @@
       else if (action.kind === 'disconnect') void editor.apply(removeEdge(chain, action.edge));
       else if (action.kind === 'connect') void editor.apply(connect(chain, action.from, action.to));
       else if (action.kind === 'closeGap') closeSlots(action.gaps);
+      else if (action.kind === 'move') moveBlock(action.block, action.target);
       else if (action.kind === 'seed') {
         const find = (n: string) => editor.catalog.find((b) => b.name === n)!;
         void editor.apply(seedChain(find('Input 1'), find('Output 1'), editor.grid?.rows ?? 6));
@@ -69,7 +72,7 @@
     return null;
   }
 
-  /** Close empty slots (one tile's worth). One block moving is applied at once; more than one asks first. */
+  /** Close up shunts (one tile's worth). One block moving is applied at once; more than one asks first. */
   function closeSlots(ids: number[]) {
     const chain = editor.chain;
     const grid = editor.grid;
@@ -80,8 +83,8 @@
       editor.error = `Can't close that: ${res.error}`;
       return;
     }
-    const what = slots.reduce((t, g) => t + g.count, 0) === 1 ? 'slot' : 'slots';
-    const label = `Close ${what} before ${slots.map((g) => nameOf(g.to)).join(' and ')}`;
+    const what = slots.reduce((t, g) => t + g.count, 0) === 1 ? 'shunt' : 'shunts';
+    const label = `Close up ${what} before ${slots.map((g) => nameOf(g.to)).join(' and ')}`;
     if (res.moved.length <= 1) {
       void editor.applyGrid(label, res.grid, res.moved);
       return;
@@ -94,9 +97,36 @@
     const way = dirs.size > 1 ? 'left and right' : dirs.has('pull') ? 'left' : 'right';
     confirmBox = {
       title: `Move ${res.moved.length} blocks on the device?`,
-      detail: `Closing ${what === 'slot' ? 'this slot' : 'these slots'} moves ${names.join(', ')} ${cols === 1 ? 'one column' : `${cols} columns`} ${way}: ${writes} writes${time}. Block settings are kept.`,
+      detail: `Closing up ${what === 'shunt' ? 'this shunt' : 'these shunts'} moves ${names.join(', ')} ${cols === 1 ? 'one column' : `${cols} columns`} ${way}: ${writes} writes${time}. Block settings are kept.`,
       yes: `Move ${res.moved.length} blocks`,
       run: () => void editor.applyGrid(label, res.grid, res.moved)
+    };
+  }
+
+  /** Every drop a block could be dragged to, against the grid as it is now. */
+  const optionsFor = (id: number) => (editor.chain && editor.grid ? moveOptions(editor.chain, editor.grid, id) : []);
+
+  /** A dropped block. Worked out again against the grid as it is now; one block moving is applied at once, more asks first. */
+  function moveBlock(id: number, target: MoveTarget) {
+    const chain = editor.chain;
+    const grid = editor.grid;
+    if (!chain || !grid) return;
+    const plan = planMove(chain, grid, id, target);
+    if (!plan.ok) {
+      editor.error = `Can't move ${nameOf(id)} there: ${plan.error}`;
+      return;
+    }
+    if (plan.moved.length <= 1) {
+      void editor.applyGrid(plan.label, plan.grid, plan.moved);
+      return;
+    }
+    const writes = diffGrids(grid, plan.grid).length;
+    const time = editor.device?.kind === 'live' ? `, about ${Math.ceil(writes * 0.5)} s` : '';
+    confirmBox = {
+      title: `Move ${plan.moved.length} blocks on the device?`,
+      detail: `${plan.label}. ${listNames(plan.moved.map(nameOf))} change cells: ${writes} writes${time}. Block settings are kept.`,
+      yes: `Move ${plan.moved.length} blocks`,
+      run: () => void editor.applyGrid(plan.label, plan.grid, plan.moved)
     };
   }
 
@@ -107,7 +137,22 @@
     if (!chain || !a) return;
     try {
       const edit = editFor(a, chain, b);
-      if (edit) void editor.apply(edit);
+      if (!edit) return;
+      // Adds normally push blocks along their row; one that only fits by sliding blocks left asks first.
+      const grid = editor.grid;
+      const res = grid && compileGrid(edit.chain, { rows: grid.rows, cols: grid.cols, model: grid.model, name: grid.name, prev: grid, hints: edit.hints });
+      if (!grid || !res || !res.ok || res.strategy !== 'compact' || res.moved.length <= 1) {
+        void editor.apply(edit);
+        return;
+      }
+      const writes = diffGrids(grid, res.grid).length;
+      const time = editor.device?.kind === 'live' ? `, about ${Math.ceil(writes * 0.5)} s` : '';
+      confirmBox = {
+        title: `Move ${res.moved.length} blocks on the device?`,
+        detail: `${edit.label} only fits by sliding ${listNames(res.moved.map(nameOf))} into spare columns: ${writes} writes${time}. Rows and order are kept, and so are block settings.`,
+        yes: `Move ${res.moved.length} blocks`,
+        run: () => void editor.apply(edit)
+      };
     } catch (e) {
       editor.error = (e as Error).message;
     }
@@ -248,6 +293,7 @@
           ghost={preview?.ghost ?? null}
           gaps={(preview?.gapped ?? editor.gapped)?.gaps}
           {canAdd}
+          moveOptions={optionsFor}
           catalog={editor.catalog}
           canEdit={editor.canEdit && !editor.busy && !picker}
           bind:highlight
@@ -267,7 +313,7 @@
   </main>
 
   <footer>
-    Hover a connection: <b>+</b> insert · <b>↑ ↓</b> branch · <b>×</b> disconnect. Dashed <b>empty slots</b> are spare grid columns: <b>×</b> closes one. Hover a block: <b>+</b> on a side adds a block there · <b>×</b> removes it · drag a dot on its left or right edge onto another block to connect. Ctrl+Z undoes.
+    Hover a connection: <b>+</b> insert · <b>↑ ↓</b> branch · <b>×</b> disconnect. Dashed <b>shunts</b> are grid columns that only carry a wire: <b>×</b> closes one up. Hover a block: <b>+</b> on a side adds a block there · <b>×</b> removes it · drag a dot on its left or right edge onto another block to connect · <b>drag the block</b> to move it (dashed targets show where it can go; Esc cancels). Ctrl+Z undoes.
   </footer>
 </div>
 

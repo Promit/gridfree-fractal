@@ -4,6 +4,7 @@
   import type { ChainAction } from './actions';
   import { familyColor } from './families';
   import { realEdge, type Gap } from '../model/gaps';
+  import type { MovePlan, MoveTarget } from '../model/move';
 
   interface Props {
     layout: Layout;
@@ -13,15 +14,17 @@
     highlight?: number | null;
     /** A block that is not there yet: drawn as a dashed placeholder where it will go. */
     ghost?: number | null;
-    /** Empty slots in the chain (spare grid columns), drawn as dashed tiles. */
+    /** Shunts in the chain (grid columns that only carry a wire), drawn as dashed tiles. */
     gaps?: Map<number, Gap>;
     /** Whether an add-a-block action fits on the device grid; its button is hidden when not. */
     canAdd?: (a: ChainAction) => boolean;
     /** Room available; the view zooms out (to 72%) to fit it before it scrolls. */
     fit?: { width: number; height: number };
+    /** Where a block can be dragged to, worked out when a drag starts. No dragging without it. */
+    moveOptions?: (block: number) => MovePlan[];
     onaction: (action: ChainAction, at: { x: number; y: number }) => void;
   }
-  let { layout, chain, catalog, canEdit, highlight = $bindable(null), ghost = null, gaps = new Map(), canAdd = () => true, fit, onaction }: Props = $props();
+  let { layout, chain, catalog, canEdit, highlight = $bindable(null), ghost = null, gaps = new Map(), canAdd = () => true, fit, moveOptions, onaction }: Props = $props();
 
   const CW = 196; // column pitch
   const CH = 124; // row pitch
@@ -140,9 +143,101 @@
     const [from, to] = d.dir === 1 ? [d.id, other] : [other, d.id];
     onaction({ kind: 'connect', from, to }, { x: ev.clientX, y: ev.clientY });
   }
+
+  // Drag a block by its body to move it. Once the pointer has gone a few pixels, every drop the
+  // block can take is shown as a dashed target: a dot on a connection (splice it in there), a bar
+  // beside a free end (splice it before/after), a bar above or below a block (move to that free
+  // cell), a shunt (move into it), or another block (swap the two). Drops that can't be done
+  // are not shown. The target under the pointer says what it will do.
+  type Okay = MovePlan & { ok: true };
+  let press: { id: number; x: number; y: number; at: { x: number; y: number } } | null = null;
+  let move = $state<{ id: number; x: number; y: number; dx: number; dy: number; options: Okay[]; hover: number | null } | null>(null);
+  const toCanvas = (ev: PointerEvent) => {
+    const r = canvas.getBoundingClientRect();
+    return { x: (ev.clientX - r.left) / scale, y: (ev.clientY - r.top) / scale };
+  };
+  function pressBlock(id: number, ev: PointerEvent) {
+    if (!canEdit || !moveOptions || ev.button !== 0 || (ev.target as HTMLElement).closest('.b, .port')) return;
+    press = { id, x: ev.clientX, y: ev.clientY, at: toCanvas(ev) };
+    window.addEventListener('pointermove', pressMove);
+    window.addEventListener('pointerup', pressUp, { once: true });
+  }
+  function pressMove(ev: PointerEvent) {
+    if (!press) return;
+    const at = toCanvas(ev);
+    let m = move;
+    if (!m) {
+      const n = layout.nodes.get(press.id);
+      if (!n || Math.hypot(ev.clientX - press.x, ev.clientY - press.y) < 6) return;
+      const options = (moveOptions?.(press.id) ?? []).filter((p): p is Okay => p.ok);
+      // keep the tile where it was grabbed, relative to the pointer
+      m = { id: press.id, x: at.x, y: at.y, dx: press.at.x - px(n.x), dy: press.at.y - py(n.y), options, hover: null };
+      hoverBlock = null;
+      hoverEdge = null;
+      highlight = null;
+    }
+    const hit = (document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null)?.closest<HTMLElement>('[data-target]');
+    move = { ...m, x: at.x, y: at.y, hover: hit ? Number(hit.dataset.target) : null };
+  }
+  function endMove() {
+    window.removeEventListener('pointermove', pressMove);
+    window.removeEventListener('pointerup', pressUp);
+    press = null;
+    move = null;
+  }
+  function pressUp(ev: PointerEvent) {
+    const m = move;
+    endMove();
+    if (!m || m.hover === null) return;
+    onaction({ kind: 'move', block: m.id, target: m.options[m.hover].target }, { x: ev.clientX, y: ev.clientY });
+  }
+  function keydown(ev: KeyboardEvent) {
+    if (ev.key === 'Escape' && (move || press)) endMove();
+  }
+
+  const BAR = 14; // thickness of a bar target
+  const GAP = 3; // between a bar and the tile it hugs
+  const DOT = 30;
+  type TargetBox = { i: number; left: number; top: number; w: number; h: number; shape: 'dot' | 'bar' | 'slot' | 'swap' };
+  function boxFor(t: MoveTarget, i: number): TargetBox | null {
+    const tile = (id: number) => {
+      const n = layout.nodes.get(id);
+      return n ? { l: px(n.x) - BW / 2, t: py(n.y) - BH / 2 } : null;
+    };
+    if (t.kind === 'insert') {
+      // the wire for that connection; one through a slot is two pieces, either will do
+      const es = layout.edges.filter((e) => {
+        const r = realEdge(e, gaps);
+        return r.from === t.edge.from && r.to === t.edge.to;
+      });
+      const e = es.find((x) => !gaps.has(x.from) && !gaps.has(x.to)) ?? es[0];
+      return e ? { i, left: px(e.mid[0]) - DOT / 2, top: py(e.mid[1]) - DOT / 2, w: DOT, h: DOT, shape: 'dot' } : null;
+    }
+    if (t.kind === 'before' || t.kind === 'after') {
+      const b = tile(t.block);
+      return b ? { i, left: t.kind === 'before' ? b.l - GAP - BAR : b.l + BW + GAP, top: b.t, w: BAR, h: BH, shape: 'bar' } : null;
+    }
+    if (t.kind === 'swap') {
+      const b = tile(t.block);
+      return b ? { i, left: b.l, top: b.t, w: BW, h: BH, shape: 'swap' } : null;
+    }
+    if (t.beside) {
+      const b = tile(t.beside.block);
+      return b ? { i, left: b.l, top: t.beside.dir < 0 ? b.t - GAP - BAR : b.t + BH + GAP, w: BW, h: BAR, shape: 'bar' } : null;
+    }
+    if (t.slot !== undefined) {
+      const b = tile(t.slot);
+      return b ? { i, left: b.l, top: b.t, w: BW, h: BH, shape: 'slot' } : null;
+    }
+    return null;
+  }
+  const targets = $derived(move ? move.options.map((p, i) => boxFor(p.target, i)).filter((b): b is TargetBox => b !== null) : []);
+  const hovered = $derived(move && move.hover !== null ? move.options[move.hover] : null);
 </script>
 
-<div class="canvas" bind:this={canvas} style:width="{width}px" style:height="{height}px" style:zoom={scale}>
+<svelte:window onkeydown={keydown} />
+
+<div class="canvas" class:moving={move !== null} bind:this={canvas} style:width="{width}px" style:height="{height}px" style:zoom={scale}>
   {#if chain.blocks.length === 0}
     <div class="empty">
       <p>This preset has no blocks.</p>
@@ -190,21 +285,24 @@
         <div class="sub">goes here</div>
       </div>
     {:else if b}
-      {@const loose = n.component !== 0}
-      {@const hovered = canEdit && hoverBlock === n.id && !drag}
+      {@const loose = !hasIn(n.id) && !hasOut(n.id)}
+      {@const hovered = canEdit && hoverBlock === n.id && !drag && !move}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         class="block"
         class:hot={highlight === n.id}
         class:loose
+        class:grab={canEdit && !!moveOptions}
+        class:lifted={move?.id === n.id}
         data-block={n.id}
         style:left="{px(n.x) - BW / 2}px"
         style:top="{py(n.y) - BH / 2}px"
         style:width="{BW}px"
         style:height="{BH}px"
         style:--fam={familyColor(b.family)}
-        onmouseenter={() => enterBlock(n.id)}
+        onmouseenter={() => !move && enterBlock(n.id)}
         onmouseleave={leaveBlock}
+        onpointerdown={(ev) => pressBlock(n.id, ev)}
       >
         <div class="title">{bi?.label ?? b.name.replace(/\s*\d+$/, '')}</div>
         <div class="sub">
@@ -253,21 +351,21 @@
       onmouseenter={() => enterBlock(sg.key)}
       onmouseleave={leaveBlock}
     >
-      <div class="title">{total === 1 ? 'Empty slot' : `${total} empty slots`}</div>
+      <div class="title">{total === 1 ? 'Shunt' : `${total} shunts`}</div>
       <div class="sub">
         <span class="pos">{rows.map((r) => 'r' + r).join(', ')} c{span(c0, c0 + sg.slots[0].count - 1)}</span>
       </div>
-      {#if canEdit && hoverBlock === sg.key && !drag}
+      {#if canEdit && hoverBlock === sg.key && !drag && !move}
         <button
           class="b remove"
-          title="Close {total === 1 ? 'this slot' : 'these slots'}, moving as few blocks as possible"
+          title="Close up {total === 1 ? 'this shunt' : 'these shunts'}, moving as few blocks as possible"
           onclick={(ev) => act({ kind: 'closeGap', gaps: sg.slots.map((g) => g.id) }, ev)}>×</button
         >
       {/if}
     </div>
   {/each}
 
-  {#if canEdit && hoverEdge !== null && layout.edges[hoverEdge] && !drag}
+  {#if canEdit && hoverEdge !== null && layout.edges[hoverEdge] && !drag && !move}
     {@const e = layout.edges[hoverEdge]}
     {@const edge = realEdge(e, gaps)}
     {@const up: ChainAction = { kind: 'branch', edge, dir: -1 }}
@@ -280,6 +378,43 @@
       {#if canAdd(down)}<button class="h" title="Add a parallel branch below" onclick={(ev) => act(down, ev)}>↓</button>{/if}
       <button class="h cut" title="Remove this connection" onclick={(ev) => act({ kind: 'disconnect', edge }, ev)}>×</button>
     </div>
+  {/if}
+
+  {#if move}
+    {#each targets as t (t.i)}
+      <div
+        class="target {t.shape}"
+        class:on={move.hover === t.i}
+        data-target={t.i}
+        style:left="{t.left}px"
+        style:top="{t.top}px"
+        style:width="{t.w}px"
+        style:height="{t.h}px"
+      ></div>
+    {/each}
+    {@const mb = blockById.get(move.id)}
+    {@const mi = info(move.id)}
+    {#if mb}
+      <div
+        class="block floating"
+        style:left="{move.x - move.dx - BW / 2}px"
+        style:top="{move.y - move.dy - BH / 2}px"
+        style:width="{BW}px"
+        style:height="{BH}px"
+        style:--fam={familyColor(mb.family)}
+      >
+        <div class="title">{mi?.label ?? mb.name.replace(/s*d+$/, '')}</div>
+        <div class="sub">{targets.length ? 'drop on a dashed target' : 'nowhere to move it'}</div>
+      </div>
+    {/if}
+    {#if hovered}
+      <div class="drop-label" style:left="{move.x + 18}px" style:top="{move.y + 22}px">
+        <div>{hovered.label}</div>
+        <div class="dim">
+          {hovered.moved.length > 1 ? `${hovered.moved.length} blocks move: you'll be asked first` : 'only this block moves'}
+        </div>
+      </div>
+    {/if}
   {/if}
 </div>
 
@@ -496,6 +631,83 @@
   .h.cut:hover {
     background: var(--danger);
     color: var(--bg);
+  }
+  /* dragging a block */
+  .block.grab {
+    cursor: grab;
+  }
+  .moving,
+  .moving .block {
+    cursor: grabbing;
+  }
+  .moving .hit {
+    pointer-events: none;
+  }
+  .block.lifted {
+    opacity: 0.3;
+  }
+  .block.floating {
+    z-index: 5;
+    pointer-events: none;
+    transition: none;
+    opacity: 0.92;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+    transform: rotate(-1.5deg);
+  }
+  .target {
+    position: absolute;
+    z-index: 3;
+    box-sizing: border-box;
+    border: 2px dashed color-mix(in srgb, var(--accent) 70%, transparent);
+    background: color-mix(in srgb, var(--accent) 7%, transparent);
+    border-radius: 6px;
+    transition:
+      background 0.1s,
+      border-color 0.1s;
+  }
+  .target::before {
+    /* a margin of hit area around thin targets */
+    content: '';
+    position: absolute;
+    inset: -7px;
+  }
+  .target.dot {
+    border-radius: 50%;
+    background: var(--bg);
+  }
+  .target.slot::before,
+  .target.swap::before {
+    inset: 0;
+  }
+  .target.swap {
+    border-radius: 10px;
+    background: transparent;
+    border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  }
+  .target.on {
+    border-style: solid;
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+  .target.swap.on {
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+  .drop-label {
+    position: absolute;
+    z-index: 6;
+    pointer-events: none;
+    max-width: 280px;
+    padding: 6px 9px;
+    border-radius: 6px;
+    background: var(--panel);
+    border: 1px solid var(--accent);
+    font-size: 12px;
+    line-height: 1.4;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  }
+  .drop-label .dim {
+    color: var(--muted);
+    font-size: 11px;
   }
   .empty {
     position: absolute;

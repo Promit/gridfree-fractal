@@ -3,6 +3,7 @@ import type { Chain, Grid } from './model/types';
 import { compileGrid } from './model/compile';
 import { bundledCatalog } from './device/device';
 import giftOfTone from './data/fixtures/fm9-gift-of-tone.json';
+import killingD from './data/fixtures/axe3-killing-d.json';
 import fm3Preset5 from './data/fixtures/fm3-preset-5.json';
 import liveSnapshot from './data/fixtures/fm9-live-snapshot.json';
 
@@ -43,6 +44,7 @@ export interface MockPreset {
 
 export const MOCK_PRESETS: MockPreset[] = [
   { id: 'gift', label: 'FM9 · Gift of Tone (decoded dump)', grid: () => giftOfTone as Grid },
+  { id: 'killing', label: 'Axe-Fx III · Killing (D): two lines, Input→Send and Return→Output (decoded dump)', grid: () => killingD as Grid },
   {
     id: 'twin',
     label: 'FM9 · Twin amps + wet/dry (synthetic)',
@@ -54,7 +56,7 @@ export const MOCK_PRESETS: MockPreset[] = [
   },
   {
     id: 'slots',
-    label: 'FM9 · Empty slots: wide and stacked (synthetic)',
+    label: 'FM9 · Shunts: wide and stacked (synthetic)',
     grid: () =>
       placed('Slots', [[IN, 2, 0], [COMP, 2, 1], [DRV, 2, 4], [AMP1, 1, 5], [AMP2, 3, 5], [CAB1, 1, 7], [CAB2, 3, 7], [PEQ, 2, 8], [OUT, 2, 9]], [
         [IN, COMP], [COMP, DRV], [DRV, AMP1], [DRV, AMP2], [AMP1, CAB1], [AMP2, CAB2], [CAB1, PEQ], [CAB2, PEQ], [PEQ, OUT]

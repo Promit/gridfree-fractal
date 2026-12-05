@@ -24,7 +24,7 @@
     </summary>
     {#if entry.note}<div class="note">{entry.note}</div>{/if}
     {#if entry.moved.length}<div class="note">Moved: {entry.moved.join(', ')}</div>{/if}
-    {#if entry.strategy && entry.strategy !== 'stable'}<div class="note">Placement: {entry.strategy} (stable placement did not fit)</div>{/if}
+    {#if entry.strategy === 'compact'}<div class="note">Made room by sliding blocks into spare columns</div>{/if}
     <ol>
       {#each entry.ops as op, i}
         <li class:done={i < entry.done}>{fmt(op)}</li>

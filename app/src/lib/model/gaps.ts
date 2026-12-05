@@ -1,7 +1,8 @@
-// Empty slots: grid columns inside the chain that hold only wiring. A block sits further right than
-// its inputs need (a deletion usually leaves this behind), so the connection into it runs through
-// shunts. The chain view shows the spare columns on one connection as one empty slot, however many
-// there are, and closing a slot removes all of them, moving as few blocks as it can.
+// Slots (shown to the user as "shunts", the Fractal's word for them): grid columns inside the chain
+// that hold only wiring. A block sits further right than its inputs need (a deletion usually leaves
+// this behind), so the connection into it runs through shunts. The chain view shows the spare columns
+// on one connection as one shunt tile, however many there are, and closing it up removes all of them,
+// moving as few blocks as it can.
 import type { Chain, ChainBlock, Edge, Grid, GridPos } from './types';
 import { gridToChain, preds, succs, topoOrder } from './chain';
 import { compileGrid } from './compile';
@@ -35,6 +36,8 @@ export function findGaps(chain: Chain): SpareColumn[] {
 /** The spare columns grouped into one slot per connection. */
 export function findSlots(chain: Chain): Gap[] {
   const pos = new Map(chain.blocks.filter((b) => b.pos).map((b) => [b.id, b.pos!]));
+  const taken = new Set([...pos.values()].map((p) => `${p.row},${p.col}`));
+  const lastRow = Math.max(0, ...[...pos.values()].map((p) => p.row));
   const slots: Gap[] = [];
   for (const b of chain.blocks) {
     const at = pos.get(b.id);
@@ -45,7 +48,13 @@ export function findSlots(chain: Chain): Gap[] {
     if (spare <= 0) continue;
     // the slot goes on the connection from the latest input, preferring one on the block's own row
     const from = ps.filter((p) => pos.get(p)!.col === latest).sort((p, q) => Number(pos.get(q)!.row === at.row) - Number(pos.get(p)!.row === at.row))[0];
-    slots.push({ id: -(b.id + 1), from, to: b.id, pos: { row: at.row, col: latest + 1 }, count: spare });
+    // on the block's own row if its spare columns are free there (they hold only wiring, but another
+    // block may sit in one), else the input's row, else the nearest free row; failing all, between rows
+    const free = (r: number) => Array.from({ length: spare }, (_, k) => `${r},${latest + 1 + k}`).every((c) => !taken.has(c));
+    const rows = Array.from({ length: lastRow + 1 }, (_, r) => r).sort((p, q) => Math.abs(p - at.row) - Math.abs(q - at.row));
+    const row = [at.row, pos.get(from)!.row, ...rows].find(free) ?? at.row + 0.5;
+    for (let k = 0; k < spare; k++) taken.add(`${row},${latest + 1 + k}`);
+    slots.push({ id: -(b.id + 1), from, to: b.id, pos: { row, col: latest + 1 }, count: spare });
   }
   return slots;
 }
@@ -62,7 +71,7 @@ export function withGaps(chain: Chain): GappedChain {
   const blocks: ChainBlock[] = [...chain.blocks];
   let edges: Edge[] = [...chain.edges];
   for (const g of slots) {
-    blocks.push({ id: g.id, name: 'Empty slot', family: 'gap', pos: g.pos });
+    blocks.push({ id: g.id, name: 'Shunt', family: 'gap', pos: g.pos });
     edges = edges.filter((e) => !(e.from === g.from && e.to === g.to));
     edges.push({ from: g.from, to: g.id }, { from: g.id, to: g.to });
   }
@@ -105,7 +114,7 @@ function closeOneColumn(chain: Chain, slots: Gap[], grid: Grid): { ok: true; gri
   const pos = new Map(chain.blocks.filter((b) => b.pos).map((b) => [b.id, b.pos!]));
   const before = findGaps(chain).length;
   let best: { ok: true; grid: Grid; moves: number; direction: 'pull' | 'push' } | null = null;
-  let lastError = 'it would open a slot somewhere else';
+  let lastError = 'it would need a shunt somewhere else';
   // pushing has to move every input in the column right before the slot, not just the one the
   // slot is drawn on, or the space only moves in front of the input that stayed
   const latestInputs = (to: number) => {

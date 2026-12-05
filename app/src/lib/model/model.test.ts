@@ -47,28 +47,26 @@ describe('gridToChain', () => {
 });
 
 describe('computeLayout', () => {
-  it('puts the longest path on one straight row with the parallel block beside it', () => {
+  it('follows the grid: its rows and columns with blocks, in order, the empty ones gone', () => {
     const chain = gridToChain(fm9, catalog);
     const l = computeLayout(chain);
-    const spine = [...l.nodes.values()].filter((n) => n.spine).map((n) => n.id);
-    expect(spine).toContain(37); // Input
-    expect(spine).toContain(42); // Output
-    const ys = new Set(spine.map((id) => l.nodes.get(id)!.y));
-    expect(ys.size).toBe(1);
-    expect(l.height).toBe(2); // spine + one branch lane: the 6-row grid collapses to 2 rows
-    expect(l.width).toBe(8); // 8 block columns; the grid's 4 shunt columns are gone
-    const out = l.nodes.get(42)!;
-    expect(out.x).toBe(l.width - 1);
+    const n = (id: number) => l.nodes.get(id)!;
+    // Wah, Drive … Output share grid row 2; Input and Vol/Pan sit a row below, as on the device
+    for (const id of [118, 58, 62, 70, 54, 42]) expect(n(id).y).toBe(n(94).y);
+    expect(n(37).y).toBe(n(94).y + 1);
+    expect(n(102).y).toBe(n(37).y);
+    expect(l.height).toBe(2); // the 6-row grid has blocks on 2 rows
+    expect(l.width).toBe(8); // 8 columns with blocks; the 4 shunt-only columns are gone
+    expect(n(102).x).toBe(n(94).x); // Wah and Vol/Pan share a grid column
+    expect(n(42).x).toBe(l.width - 1);
   });
-  it('keeps a new branch off the main line, on the side it was added', () => {
+  it('puts a new branch on the side it was added', () => {
     for (const dir of [-1, 1] as const) {
       const edit = branchFromEdge(gridToChain(fm9, catalog), { from: 62, to: 70 }, info('Reverb 1'), dir); // Cab → Delay
       const res = compileGrid(edit.chain, { rows: 6, cols: 14, model: 'fm9', name: 'x', prev: fm9, hints: edit.hints });
       if (!res.ok) throw new Error(res.error);
       const l = computeLayout(gridToChain(res.grid, catalog));
-      const rev = l.nodes.get(66)!;
-      expect(rev.spine).toBe(false);
-      expect(Math.sign(rev.lane)).toBe(dir);
+      expect(Math.sign(l.nodes.get(66)!.y - l.nodes.get(62)!.y)).toBe(dir);
       expect(l.nodes.get(62)!.y).toBe(l.nodes.get(70)!.y); // Cab and Delay stay on one line
     }
   });
@@ -80,14 +78,14 @@ describe('computeLayout', () => {
     expect(dry.points.length).toBe(6);
     expect(dry.mid[1]).not.toBe(l.nodes.get(58)!.y);
   });
-  it('keeps an Output added in parallel off the main line, where the grid has it', () => {
+  it('puts an Output added in parallel where the grid has it', () => {
     const out2 = info('Output 2').effectId;
     const add = parallelTo(gridToChain(fm9, catalog), 62, info('Output 2'), -1); // above Cab
     const res = compileGrid(add.chain, { rows: 6, cols: 14, model: 'fm9', name: 'x', prev: fm9, hints: add.hints });
     if (!res.ok) throw new Error(res.error);
     const l = computeLayout(gridToChain(res.grid, catalog));
-    expect(l.nodes.get(62)!.spine).toBe(true); // Cab stays on the main line
-    expect(l.nodes.get(out2)!.lane).toBeLessThan(0); // Output 2 above it, as on the grid
+    expect(l.nodes.get(62)!.y).toBe(l.nodes.get(58)!.y); // Cab stays on the Amp's row
+    expect(l.nodes.get(out2)!.y).toBeLessThan(l.nodes.get(62)!.y); // Output 2 above it, as on the grid
   });
   it('keeps stacked branches in grid row order when a lower one grows longer', () => {
     const [x1, x2, x3] = ['Reverb 1', 'Chorus 1', 'Flanger 1'].map((n) => info(n));
@@ -121,9 +119,9 @@ describe('computeLayout', () => {
     if (!r2.ok) throw new Error(r2.error);
     const l = computeLayout(gridToChain(r2.grid, catalog));
     expect(l.nodes.get(rev)!.x).toBe(l.nodes.get(58)!.x); // still beside Amp, feeding Cab
-    expect(l.nodes.get(rev)!.lane).toBeLessThan(0); // and still above
+    expect(l.nodes.get(rev)!.y).toBeLessThan(l.nodes.get(58)!.y); // and still above
   });
-  it('puts unconnected blocks by their grid column, on their grid side, never on the main line', () => {
+  it('puts unconnected blocks where the grid has them', () => {
     const blk = (id: number, row: number, col: number) => ({ id, name: nameOf(id), family: catalog.find((b) => b.effectId === id)!.family, pos: { row, col } });
     // main: Input r2c0 → Amp r2c1 → Cab r2c2 → Output r2c3; loose: one block at r0c2, a pair r4c5 → r4c6
     const chain = {
@@ -134,11 +132,10 @@ describe('computeLayout', () => {
     const n = (id: number) => l.nodes.get(id)!;
     expect(n(66).x).toBe(n(62).x); // same grid column as Cab
     expect(n(66).y).toBeLessThan(n(62).y); // above, as on the grid
-    expect(n(70).x).toBe(n(42).x + 2); // two columns past Output
+    expect(n(70).x).toBe(n(42).x + 1); // past Output (the empty grid column between is squeezed out)
     expect(n(74).x).toBe(n(70).x + 1);
     expect(n(70).y).toBeGreaterThan(n(62).y); // below
-    expect([66, 70, 74].some((id) => n(id).spine)).toBe(false);
-    expect(l.height).toBe(3); // one row above, the main line, one row below: no stacked-up extra rows
+    expect(l.height).toBe(3); // the grid's three rows with blocks: no stacked-up extra rows
   });
 });
 

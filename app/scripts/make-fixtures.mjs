@@ -1,5 +1,5 @@
 // Builds src/lib/data fixtures:
-//  - decodes the real preset dumps shipped with ForgeFX's tests into /preset/grid-shaped JSON
+//  - decodes real preset dumps (ForgeFX's test dumps, and our own in scripts/dumps) into /preset/grid-shaped JSON
 //  - snapshots the block catalog (and the live edit-buffer grid) from a running ForgeFX, when one answers
 // Read-only: it never writes to a device.
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -13,10 +13,12 @@ const g3 = await import(pathToFileURL(join(vendor, 'forgefx-midi', 'dist', 'devi
 
 const DUMPS = [
   { file: 'fm9-devs-gift-of-tone.syx', model: 0x12, id: 'fm9-gift-of-tone', rows: 6, cols: 14, modelName: 'fm9' },
-  { file: 'fm3-preset-5.syx', model: 0x11, id: 'fm3-preset-5', rows: 4, cols: 12, modelName: 'fm3' }
+  { file: 'fm3-preset-5.syx', model: 0x11, id: 'fm3-preset-5', rows: 4, cols: 12, modelName: 'fm3' },
+  // two separate lines (Input 1 … Send 1, Return 1 … Output 1), as for the four-cable method
+  { file: 'axe3-killing-d.syx', dir: join(here, 'dumps'), model: 0x10, id: 'axe3-killing-d', rows: 6, cols: 14, modelName: 'axe3' }
 ];
 for (const d of DUMPS) {
-  const bytes = new Uint8Array(readFileSync(join(vendor, 'ForgeFX', 'server', 'test', 'fixtures', 'preset-convert', d.file)));
+  const bytes = new Uint8Array(readFileSync(join(d.dir ?? join(vendor, 'ForgeFX', 'server', 'test', 'fixtures', 'preset-convert'), d.file)));
   const parsed = g3.parsePresetDump(bytes, 0, d.model);
   const raw = g3.decodeRawPatch(parsed.chunkPayloads);
   const body = g3.decodeGen3Body(raw.body, d.model);

@@ -2,16 +2,17 @@
 // then lays shunts and cables so each block→block connection becomes adjacent-column cables.
 //
 // Placement is stable: a block stays in its current cell unless an input now sits at or right of
-// it, so a small edit costs a few writes rather than a re-layout of the whole preset. When the
-// stable placement cannot be routed, it falls back to the visual layout's arrangement.
+// it, so a small edit costs a few writes rather than a re-layout of the whole preset. When that
+// does not fit, spare columns are squeezed out to make room, moving as few blocks as it can; every
+// block keeps its row and its order. The preset is never re-arranged into some other shape: an edit
+// that still does not fit is refused.
 import type { Chain, Edge, Grid, GridCell, GridPos } from './types';
 import { SHUNT_BASE } from './types';
-import { preds, topoOrder } from './chain';
-import { computeLayout } from './layout';
+import { gridToChain, preds, reaches, topoOrder } from './chain';
 import type { Hint } from './ops';
 
 export type CompileResult =
-  | { ok: true; grid: Grid; moved: number[]; strategy: 'stable' | 'relayout' | 'fresh' }
+  | { ok: true; grid: Grid; moved: number[]; strategy: 'stable' | 'compact' }
   | { ok: false; error: string };
 
 export interface CompileOptions {
@@ -29,7 +30,7 @@ const key = (row: number, col: number) => `${row},${col}`;
 
 type Placement = { ok: true; pos: Map<number, GridPos> } | { ok: false; error: string };
 
-function placeBlocks(chain: Chain, rows: number, cols: number, hintOf: (id: number) => Hint | undefined, mainRow: number): Placement {
+function placeBlocks(chain: Chain, rows: number, cols: number, hintOf: (id: number) => Hint | undefined, defaultRow: number, reserved = new Set<string>()): Placement {
   const order = topoOrder(chain, (id) => {
     const h = hintOf(id);
     return h ? h.col * 100 + h.row : 99999;
@@ -41,7 +42,7 @@ function placeBlocks(chain: Chain, rows: number, cols: number, hintOf: (id: numb
     const minCol = ps.length ? Math.max(...ps.map((p) => pos.get(p)!.col + 1)) : 0;
     const h = hintOf(id);
     let col = Math.max(minCol, h?.col ?? minCol);
-    const wantRow = Math.min(rows - 1, Math.max(0, h?.row ?? (ps.length ? pos.get(ps[0])!.row : mainRow)));
+    const wantRow = Math.min(rows - 1, Math.max(0, h?.row ?? (ps.length ? pos.get(ps[0])!.row : defaultRow)));
     const dir = h?.dir ?? 1;
     let placed = false;
     for (; col < cols && !placed; col++) {
@@ -50,6 +51,8 @@ function placeBlocks(chain: Chain, rows: number, cols: number, hintOf: (id: numb
         const off = k === 0 ? 0 : Math.ceil(k / 2) * (k % 2 === 1 ? dir : -dir);
         const row = wantRow + off;
         if (row < 0 || row >= rows || taken.has(key(row, col))) continue;
+        // a cell kept for a block already on the grid is not for a new block
+        if (reserved.has(key(row, col)) && !chain.blocks.find((b) => b.id === id)?.pos) continue;
         taken.add(key(row, col));
         pos.set(id, { row, col });
         placed = true;
@@ -63,7 +66,7 @@ function placeBlocks(chain: Chain, rows: number, cols: number, hintOf: (id: numb
 
 type Routed = { ok: true; cells: GridCell[] } | { ok: false; error: string };
 
-function route(chain: Chain, pos: Map<number, GridPos>, rows: number, prev: Grid | undefined): Routed {
+function routeOnce(chain: Chain, pos: Map<number, GridPos>, rows: number, prev: Grid | undefined, share: boolean): Routed {
   const block = new Map<string, number>(); // cell → block id
   for (const [id, p] of pos) block.set(key(p.row, p.col), id);
   // A shunt carries one signal. Connections may share it only when they all leave the same block
@@ -72,7 +75,7 @@ function route(chain: Chain, pos: Map<number, GridPos>, rows: number, prev: Grid
   const canCarry = (k: string, e: Edge) => {
     if (block.has(k)) return false;
     const es = shuntEdges.get(k);
-    return !es || es.every((x) => x.from === e.from) || es.every((x) => x.to === e.to);
+    return !es || (share && (es.every((x) => x.from === e.from) || es.every((x) => x.to === e.to)));
   };
   const prevShunt = new Map<string, number>();
   for (const c of prev?.cells ?? []) if (c.isShunt) prevShunt.set(key(c.row, c.col), c.effectId);
@@ -94,30 +97,42 @@ function route(chain: Chain, pos: Map<number, GridPos>, rows: number, prev: Grid
       cable(a.row, a.col, b.row);
       continue;
     }
-    // carriers along one row, from the column after a to the column before b. Prefer a row that
-    // reuses shunts this compile already laid, then shunts the device already has, then a's row.
-    const cost = (r: number) => {
-      let c = r === a.row ? 0 : r === b.row ? 1 : 2 + Math.abs(r - a.row);
-      for (let col = a.col + 1; col < b.col; col++) {
-        if (shuntEdges.has(key(r, col))) c -= 100;
-        else if (prevShunt.has(key(r, col))) c -= 10;
-      }
-      return c;
-    };
-    const carrierRow = Array.from({ length: rows }, (_, r) => r)
-      .filter((r) => {
-        for (let c = a.col + 1; c < b.col; c++) if (!canCarry(key(r, c), e)) return false;
-        return true;
-      })
-      .sort((r1, r2) => cost(r1) - cost(r2))[0];
-    if (carrierRow === undefined) return { ok: false, error: `No free row to route ${e.from} → ${e.to}` };
+    // One carrier cell (a shunt) in each column from the one after a to the one before b. A cable
+    // can go from any row to any row of the next column, so the carriers needn't share a row: take
+    // the cheapest path through the cells that can carry this signal. Cheapest means reusing shunts
+    // this compile already laid, then shunts the device already has, then staying on a's row (else
+    // b's), changing rows as little as possible.
+    const change = (r1: number, r2: number) => (r1 === r2 ? 0 : 4 + Math.abs(r1 - r2));
+    const cellCost = (r: number, c: number) =>
+      (shuntEdges.has(key(r, c)) ? -100 : prevShunt.has(key(r, c)) ? -10 : 0) + (r === a.row ? 0 : r === b.row ? 0.5 : 1 + 0.25 * Math.abs(r - a.row));
+    let best: { cost: number; path: number[] }[] = [{ cost: 0, path: [] }]; // per row of the previous column; start: a's row
+    let prevRows = [a.row];
     for (let c = a.col + 1; c < b.col; c++) {
-      const k = key(carrierRow, c);
-      shuntEdges.set(k, [...(shuntEdges.get(k) ?? []), e]);
+      const next: { cost: number; path: number[] }[] = [];
+      const nextRows: number[] = [];
+      for (let r = 0; r < rows; r++) {
+        if (!canCarry(key(r, c), e)) continue;
+        let pick: { cost: number; path: number[] } | null = null;
+        prevRows.forEach((pr, i) => {
+          const cost = best[i].cost + change(pr, r) + cellCost(r, c);
+          if (!pick || cost < pick.cost) pick = { cost, path: [...best[i].path, r] };
+        });
+        next.push(pick!);
+        nextRows.push(r);
+      }
+      if (!next.length) return { ok: false, error: `No free cells in column ${c + 1} to route ${e.from} → ${e.to}` };
+      best = next;
+      prevRows = nextRows;
     }
-    cable(a.row, a.col, carrierRow);
-    for (let c = a.col + 1; c < b.col - 1; c++) cable(carrierRow, c, carrierRow);
-    cable(carrierRow, b.col - 1, b.row);
+    const end = best.map((s, i) => ({ ...s, cost: s.cost + change(prevRows[i], b.row) })).sort((x, y) => x.cost - y.cost)[0];
+    const path = end.path;
+    path.forEach((r, i) => {
+      const k = key(r, a.col + 1 + i);
+      shuntEdges.set(k, [...(shuntEdges.get(k) ?? []), e]);
+    });
+    cable(a.row, a.col, path[0]);
+    for (let i = 1; i < path.length; i++) cable(path[i - 1], a.col + i, path[i]);
+    cable(path[path.length - 1], b.col - 1, b.row);
   }
 
   // shunt ids: keep the id a shunt already has in that cell, give new shunts the lowest free ids
@@ -144,40 +159,121 @@ function route(chain: Chain, pos: Map<number, GridPos>, rows: number, prev: Grid
   return { ok: true, cells };
 }
 
-/** Hints that reproduce the visual layout on the grid, spine on `mainRow`. */
-function layoutHints(chain: Chain, rows: number, mainRow: number): Map<number, Hint> {
-  const layout = computeLayout(chain);
-  const hints = new Map<number, Hint>();
-  const main = layout.components[0];
-  const spineY = [...layout.nodes.values()].find((n) => n.component === 0 && n.spine)?.y ?? 0;
-  const shift = Math.max(0, Math.min(rows - (main?.rows ?? 1), mainRow - (spineY - (main?.top ?? 0)))) - (main?.top ?? 0);
-  for (const n of layout.nodes.values()) hints.set(n.id, { row: n.y + shift, col: n.x });
-  return hints;
+/**
+ * Lay shunts and cables for every connection, then read the wiring back off the cells: it has to be
+ * exactly the chain's connections. Cables join cells, not connections, so shunts shared by two
+ * connections can leak a signal onto a third (two that end at one block share a shunt, and from
+ * there it feeds a shunt that two leaving another block share). When that happens, route again
+ * with every connection on shunts of its own.
+ */
+function route(chain: Chain, pos: Map<number, GridPos>, rows: number, prev: Grid | undefined): Routed {
+  const want = new Set(chain.edges.map((e) => `${e.from}>${e.to}`));
+  const exact = (cells: GridCell[]) => {
+    const got = gridToChain({ model: '', name: '', rows, cols: 0, cells }).edges.map((e) => `${e.from}>${e.to}`);
+    return got.length === want.size && got.every((k) => want.has(k));
+  };
+  const shared = routeOnce(chain, pos, rows, prev, true);
+  if (!shared.ok || exact(shared.cells)) return shared;
+  const own = routeOnce(chain, pos, rows, prev, false);
+  if (!own.ok || exact(own.cells)) return own;
+  return { ok: false, error: 'The connections can only be routed through shared shunts that would mix signals' };
+}
+
+/**
+ * Cells that keep every block on its row and in its order there: lines stay lines. A block stays in
+ * its cell unless an input, or the block before it on its row, now needs it further right; then it
+ * moves right along its row and pushes what follows it there. Blocks in columns `squeeze` = [from,
+ * until) also move left as far as that allows, squeezing out spare columns there (null: none do).
+ *
+ * A block not placed yet joins the order of the row its hint is on when it is wired to a block on
+ * that row (an insert into that line). Otherwise (a block in parallel) it pushes nothing: it only
+ * needs a free cell in its column, which placement finds (and so does every new block, with
+ * `freshInLine` off). Null when the hints contradict the wiring.
+ */
+function lineHints(chain: Chain, hintOf: (id: number) => Hint | undefined, squeeze: [number, number] | null, freshInLine = true): Map<number, Hint> | null {
+  type Spot = { row: number; col: number; fresh: boolean };
+  const at = new Map<number, Spot>();
+  for (const b of chain.blocks) {
+    const h = b.pos ?? hintOf(b.id);
+    if (h) at.set(b.id, { row: h.row, col: h.col, fresh: !b.pos });
+  }
+  const placedOnRow = (n: number, row: number) => !at.get(n)?.fresh && at.get(n)?.row === row;
+  const inLine = (id: number) => {
+    const s = at.get(id)!;
+    return !s.fresh || (freshInLine && chain.edges.some((e) => (e.from === id && placedOnRow(e.to, s.row)) || (e.to === id && placedOnRow(e.from, s.row))));
+  };
+  // what each block has to stay right of: its inputs, and the block before it on its row
+  const after = new Map<number, number[]>([...at.keys()].map((id) => [id, []]));
+  for (const e of chain.edges) if (at.has(e.from) && at.has(e.to)) after.get(e.to)!.push(e.from);
+  const byRow = new Map<number, number[]>();
+  for (const [id, s] of at) if (inLine(id)) byRow.set(s.row, [...(byRow.get(s.row) ?? []), id]);
+  for (const ids of byRow.values()) {
+    // two in one cell: the one that feeds the other goes first, else the new block
+    const tie = (a: number, b: number) => (reaches(chain, a, b) ? -1 : reaches(chain, b, a) ? 1 : Number(at.get(b)!.fresh) - Number(at.get(a)!.fresh));
+    ids.sort((a, b) => at.get(a)!.col - at.get(b)!.col || tie(a, b));
+    for (let i = 1; i < ids.length; i++) after.get(ids[i])!.push(ids[i - 1]);
+  }
+  // longest path, in dependency order
+  const col = new Map<number, number>();
+  const left = new Map([...after].map(([id, ps]) => [id, ps.length]));
+  const users = new Map<number, number[]>([...at.keys()].map((id) => [id, []]));
+  for (const [id, ps] of after) for (const p of ps) users.get(p)!.push(id);
+  const ready = [...left].filter(([, n]) => n === 0).map(([id]) => id);
+  while (ready.length) {
+    const id = ready.pop()!;
+    const s = at.get(id)!;
+    const lo = Math.max(0, ...after.get(id)!.map((p) => col.get(p)! + 1));
+    const slides = squeeze !== null && (s.fresh || (s.col >= squeeze[0] && s.col < squeeze[1]));
+    col.set(id, slides ? lo : Math.max(lo, s.col));
+    for (const u of users.get(id)!) {
+      left.set(u, left.get(u)! - 1);
+      if (left.get(u) === 0) ready.push(u);
+    }
+  }
+  if (col.size !== at.size) return null;
+  return new Map([...at].map(([id, s]) => [id, { row: s.row, col: col.get(id)!, dir: hintOf(id)?.dir }]));
 }
 
 export function compileGrid(chain: Chain, opts: CompileOptions): CompileResult {
   const { rows, cols } = opts;
-  const mainRow = rows === 6 ? 2 : 1;
+  // the row a block goes on when nothing says where: the default line (row 3 on a 6-row grid, row 2 on a 4-row one)
+  const defaultRow = rows === 6 ? 2 : 1;
   const current = new Map(chain.blocks.filter((b) => b.pos).map((b) => [b.id, b.pos!]));
-  const tries: ['stable' | 'relayout' | 'fresh', (id: number) => Hint | undefined][] = [
-    ['stable', (id) => current.get(id) ?? opts.hints?.get(id)],
-    ['relayout', ((h) => (id: number) => h.get(id))(layoutHints(chain, rows, mainRow))],
-    ['fresh', () => undefined]
-  ];
-  let lastError = 'Could not place the chain';
-  for (const [strategy, hintOf] of tries) {
-    const placed = placeBlocks(chain, rows, cols, hintOf, mainRow);
-    if (!placed.ok) {
-      lastError = placed.error;
-      continue;
-    }
+  const given = (id: number) => current.get(id) ?? opts.hints?.get(id);
+
+  const attempt = (hints: Map<number, Hint> | null) => {
+    if (!hints) return null;
+    const hintOf = (id: number) => hints.get(id) ?? given(id);
+    const reserved = new Set([...current.keys()].map((id) => hints.get(id)).filter((h) => h !== undefined).map((h) => key(h.row, h.col)));
+    const placed = placeBlocks(chain, rows, cols, hintOf, defaultRow, reserved);
+    if (!placed.ok) return placed;
     const routed = route(chain, placed.pos, rows, opts.prev);
-    if (!routed.ok) {
-      lastError = routed.error;
-      continue;
-    }
+    if (!routed.ok) return routed;
     const moved = chain.blocks.filter((b) => b.pos && (placed.pos.get(b.id)!.row !== b.pos.row || placed.pos.get(b.id)!.col !== b.pos.col)).map((b) => b.id);
-    return { ok: true, grid: { model: opts.model, name: opts.name, rows, cols, cells: routed.cells }, moved, strategy };
-  }
-  return { ok: false, error: `${lastError} (grid is ${rows}×${cols})` };
+    return { ok: true as const, cells: routed.cells, moved };
+  };
+  const done = (r: { cells: GridCell[]; moved: number[] }, strategy: 'stable' | 'compact'): CompileResult => ({
+    ok: true,
+    grid: { model: opts.model, name: opts.name, rows, cols, cells: r.cells },
+    moved: r.moved,
+    strategy
+  });
+
+  // a new block that can't join its line's order (its hint is behind something it feeds) just finds room
+  const lines = (squeeze: [number, number] | null) => lineHints(chain, given, squeeze) ?? lineHints(chain, given, squeeze, false);
+  const stable = attempt(lines(null));
+  if (stable?.ok) return done(stable, 'stable');
+
+  // Doesn't fit as it is: squeeze out spare columns, moving as few blocks as possible. Try every
+  // run of columns to squeeze, and keep the one that moves the fewest blocks.
+  let best: { cells: GridCell[]; moved: number[] } | null = null;
+  const edges = [...new Set([...current.values()].map((p) => p.col))].sort((a, b) => a - b);
+  edges.push(cols);
+  for (let i = 0; i < edges.length - 1; i++)
+    for (let j = i + 1; j < edges.length; j++) {
+      const r = attempt(lines([edges[i], edges[j]]));
+      if (r?.ok && (!best || r.moved.length < best.moved.length)) best = r;
+    }
+  if (best) return done(best, 'compact');
+  return { ok: false, error: `${stable?.error ?? 'The new blocks contradict the wiring'} (grid is ${rows}×${cols})` };
 }
