@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { Editor } from './lib/editor.svelte';
   import { ForgeFxDevice, MockDevice } from './lib/device/device';
   import { MOCK_PRESETS } from './lib/presets';
@@ -25,6 +25,56 @@
   let highlight = $state<number | null>(null);
   let stageW = $state(0);
   let stageH = $state(0);
+  let stage = $state<HTMLElement>();
+  /** Zoom relative to the fitted view (1: all the way out), and that fitted view's own scale. */
+  let zoom = $state(1);
+  let fitScale = $state(1);
+  /** Tiles at most this many times their full size. */
+  const MAX_SCALE = 2.5;
+  const maxZoom = $derived(Math.max(1, MAX_SCALE / fitScale));
+
+  /**
+   * Zoom to `to`, keeping the point at `anchor` (client coordinates; the middle of the view if not
+   * given) where it is on screen: the view scrolls to make up for the canvas growing or shrinking.
+   */
+  async function zoomTo(to: number, anchor?: { x: number; y: number }) {
+    const next = Math.min(maxZoom, Math.max(1, to));
+    const canvas = stage?.querySelector<HTMLElement>('.canvas');
+    if (!stage || !canvas || Math.abs(next - zoom) < 1e-3) {
+      zoom = next;
+      return;
+    }
+    const view = stage.getBoundingClientRect();
+    const at = anchor ?? { x: view.left + view.width / 2, y: view.top + view.height / 2 };
+    const before = canvas.getBoundingClientRect();
+    const u = (at.x - before.left) / before.width;
+    const v = (at.y - before.top) / before.height;
+    zoom = next;
+    await tick();
+    const after = canvas.getBoundingClientRect();
+    stage.scrollLeft += after.left + u * after.width - at.x;
+    stage.scrollTop += after.top + v * after.height - at.y;
+  }
+  const ZOOM_STEP = 1.25;
+  // a bigger window fits more at zoom 1, which lowers the cap: stay within it
+  $effect(() => {
+    if (zoom > maxZoom) zoom = maxZoom;
+  });
+
+  // Ctrl+wheel (and a trackpad pinch, which arrives as one) zooms about the pointer. The listener has
+  // to be non-passive to keep the browser from zooming the whole page instead.
+  $effect(() => {
+    const el = stage;
+    if (!el) return;
+    const wheel = (ev: WheelEvent) => {
+      if (!ev.ctrlKey && !ev.metaKey) return;
+      ev.preventDefault();
+      const dy = ev.deltaMode === 1 ? ev.deltaY * 40 : ev.deltaY;
+      void zoomTo(zoom * Math.exp(-dy * 0.0025), { x: ev.clientX, y: ev.clientY });
+    };
+    el.addEventListener('wheel', wheel, { passive: false });
+    return () => el.removeEventListener('wheel', wheel);
+  });
   let picker = $state<{ action: ChainAction; at: { x: number; y: number } } | null>(null);
   /** A pending confirmation: what will happen, and what to do on yes. */
   let confirmBox = $state<{ title: string; detail: string; yes: string; run: () => void } | null>(null);
@@ -32,6 +82,7 @@
   async function choose(id: string) {
     source = id;
     picker = null;
+    zoom = 1;
     if (!OFFLINE && id === 'live') await editor.open(new ForgeFxDevice());
     else {
       const p = MOCK_PRESETS.find((m) => m.id === id)!;
@@ -265,6 +316,14 @@
       ev.preventDefault();
       void editor.undo();
     }
+    // Ctrl + / Ctrl − / Ctrl 0 zoom the chain view, not the page
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !picker && !confirmBox) {
+      const step = ev.key === '=' || ev.key === '+' ? ZOOM_STEP : ev.key === '-' || ev.key === '_' ? 1 / ZOOM_STEP : ev.key === '0' ? 0 : null;
+      if (step !== null) {
+        ev.preventDefault();
+        void zoomTo(step === 0 ? 1 : zoom * step);
+      }
+    }
   }
 </script>
 
@@ -313,12 +372,13 @@
   {/if}
 
   <main>
+    <!-- the room measured for fitting is the wrapper's, which doesn't shrink when scroll bars appear -->
+    <div class="stage-wrap" bind:clientWidth={stageW} bind:clientHeight={stageH}>
     <!-- a press anywhere on the stage but a block or a button clears the selection (a shunt is not selectable) -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <section
       class="stage"
-      bind:clientWidth={stageW}
-      bind:clientHeight={stageH}
+      bind:this={stage}
       onpointerdown={(ev) => {
         if (ev.button === 0 && !(ev.target as HTMLElement).closest('.block:not(.slot), .edge-bar, button, .port')) editor.select(null);
       }}
@@ -335,6 +395,8 @@
           canEdit={editor.canEdit && !editor.busy && !picker}
           bind:highlight
           fit={{ width: stageW, height: stageH }}
+          {zoom}
+          bind:fitScale
           selected={editor.selected}
           onselect={(id) => editor.select(id)}
           {onaction}
@@ -343,6 +405,14 @@
         <div class="placeholder">No grid loaded. Pick an offline preset above, or start ForgeFX and connect the unit.</div>
       {/if}
     </section>
+    {#if editor.layout && editor.chain}
+      <div class="zoom" role="group" aria-label="Zoom">
+        <button onclick={() => zoomTo(zoom / ZOOM_STEP)} disabled={zoom <= 1} title="Zoom out (Ctrl −)" aria-label="Zoom out">−</button>
+        <button class="level" onclick={() => zoomTo(1)} disabled={zoom <= 1} title="Zoom all the way out (Ctrl 0)">{zoom <= 1 ? 'Fit' : `${Math.round(fitScale * zoom * 100)}%`}</button>
+        <button onclick={() => zoomTo(zoom * ZOOM_STEP)} disabled={zoom >= maxZoom} title="Zoom in (Ctrl +, or Ctrl + scroll)" aria-label="Zoom in">+</button>
+      </div>
+    {/if}
+    </div>
     <aside>
       <h3>Device grid <small>what actually gets written</small></h3>
       {#if editor.grid}<GridMini grid={editor.grid} catalog={editor.catalog} selected={editor.selected} bind:highlight />{/if}
@@ -352,7 +422,7 @@
   </main>
 
   <footer>
-    Hover a connection: <b>+</b> insert · <b>↑ ↓</b> branch · <b>×</b> disconnect. Dashed <b>shunts</b> are grid columns that only carry a wire: <b>×</b> closes one up. Hover a block: <b>+</b> on a side adds a block there · <b>⇄</b> or <b>double-click</b> changes it to another block · <b>×</b> removes it · drag a dot on its left or right edge onto another block to connect · <b>drag the block</b> to move it (dashed targets show where it can go; Esc cancels). Ctrl+Z undoes.
+    Hover a connection: <b>+</b> insert · <b>↑ ↓</b> branch · <b>×</b> disconnect. Dashed <b>shunts</b> are grid columns that only carry a wire: <b>×</b> closes one up. Hover a block: <b>+</b> on a side adds a block there · <b>⇄</b> or <b>double-click</b> changes it to another block · <b>×</b> removes it · drag a dot on its left or right edge onto another block to connect · <b>drag the block</b> to move it (dashed targets show where it can go; Esc cancels). Ctrl+Z undoes. Ctrl+scroll or Ctrl +/− zooms; Ctrl+0 fits.
   </footer>
 </div>
 
@@ -451,11 +521,49 @@
     grid-template-columns: minmax(0, 1fr) 356px;
     min-height: 0;
   }
+  .stage-wrap {
+    position: relative;
+    min-height: 0;
+    min-width: 0;
+  }
   .stage {
+    position: absolute;
+    inset: 0;
     overflow: auto;
     display: grid;
-    align-content: center;
-    min-height: 0;
+    /* centred top to bottom while it fits; once taller than the view it starts at the top, so all of it scrolls into view */
+    align-content: safe center;
+  }
+  .zoom {
+    position: absolute;
+    right: 18px;
+    bottom: 18px;
+    display: flex;
+    background: var(--panel);
+    border: 1px solid var(--tile-border);
+    border-radius: 8px;
+    box-shadow: 0 2px 10px rgb(0 0 0 / 0.35);
+    overflow: hidden;
+    z-index: 5;
+  }
+  .zoom button {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    min-width: 32px;
+    padding: 5px 8px;
+    font-size: 15px;
+    line-height: 1;
+  }
+  .zoom button.level {
+    min-width: 54px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    border-left: 1px solid var(--tile-border);
+    border-right: 1px solid var(--tile-border);
+  }
+  .zoom button:disabled {
+    opacity: 0.45;
   }
   .placeholder {
     text-align: center;

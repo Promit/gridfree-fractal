@@ -20,6 +20,10 @@
     canAdd?: (a: ChainAction) => boolean;
     /** Room available; the view zooms out (to 72%) to fit it before it scrolls. */
     fit?: { width: number; height: number };
+    /** How far zoomed in, relative to that fitted size: 1 is all the way out. */
+    zoom?: number;
+    /** Out: the fitted size's scale (zoom 1), so the zoom can be shown and capped in real terms. */
+    fitScale?: number;
     /** Where a block can be dragged to, worked out when a drag starts. No dragging without it. */
     moveOptions?: (block: number) => MovePlan[];
     /** The selected block, drawn outlined. A click on a block selects it (no unlock needed), Esc clears it. */
@@ -27,7 +31,7 @@
     onselect?: (block: number | null) => void;
     onaction: (action: ChainAction, at: { x: number; y: number }) => void;
   }
-  let { layout, chain, catalog, canEdit, highlight = $bindable(null), ghost = null, gaps = new Map(), canAdd = () => true, fit, moveOptions, selected = null, onselect, onaction }: Props = $props();
+  let { layout, chain, catalog, canEdit, highlight = $bindable(null), ghost = null, gaps = new Map(), canAdd = () => true, fit, zoom = 1, fitScale = $bindable(1), moveOptions, selected = null, onselect, onaction }: Props = $props();
 
   const CW = 196; // column pitch
   const CH = 124; // row pitch
@@ -40,7 +44,11 @@
   const py = (y: number) => PAD + y * CH + CH / 2;
   const width = $derived(PAD * 2 + layout.width * CW);
   const height = $derived(PAD * 2 + layout.height * CH);
-  const scale = $derived(fit && fit.width > 0 ? Math.max(0.72, Math.min(1, fit.width / width, fit.height / height)) : 1);
+  const fitted = $derived(fit && fit.width > 0 ? Math.max(0.72, Math.min(1, fit.width / width, fit.height / height)) : 1);
+  const scale = $derived(fitted * zoom);
+  $effect(() => {
+    fitScale = fitted;
+  });
 
   const info = (id: number) => catalog.find((b) => b.effectId === id);
   const blockById = $derived(new Map(chain.blocks.map((b) => [b.id, b])));
@@ -138,9 +146,11 @@
     if (!drag) return;
     const r = canvas.getBoundingClientRect();
     drag = { ...drag, x: (ev.clientX - r.left) / scale, y: (ev.clientY - r.top) / scale };
+    edgeScroll(ev, moveDrag);
   }
   function endDrag(ev: PointerEvent) {
     window.removeEventListener('pointermove', moveDrag);
+    stopEdgeScroll();
     const d = drag;
     drag = null;
     const target = (document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null)?.closest<HTMLElement>('[data-block]');
@@ -148,6 +158,36 @@
     if (!d || other === null || other === d.id) return;
     const [from, to] = d.dir === 1 ? [d.id, other] : [other, d.id];
     onaction({ kind: 'connect', from, to }, { x: ev.clientX, y: ev.clientY });
+  }
+
+  // While a connection or a block is dragged near an edge of the scrolling area (zoomed in, say), the
+  // view scrolls that way, faster the closer the pointer is, and the drag follows as if the pointer moved.
+  const EDGE = 48;
+  let edge: { ev: PointerEvent; handler: (ev: PointerEvent) => void; frame: number } | null = null;
+  function edgeScroll(ev: PointerEvent, handler: (ev: PointerEvent) => void) {
+    if (edge) {
+      edge.ev = ev;
+      return;
+    }
+    edge = { ev, handler, frame: requestAnimationFrame(edgeStep) };
+  }
+  function edgeStep() {
+    if (!edge) return;
+    const scroller = canvas?.parentElement;
+    if (!scroller) return stopEdgeScroll();
+    const r = scroller.getBoundingClientRect();
+    const { clientX: x, clientY: y } = edge.ev;
+    const speed = (into: number) => (into > 0 ? Math.min(1, into / EDGE) * 16 : 0);
+    const dx = speed(r.left + EDGE - x) * -1 + speed(x - (r.right - EDGE));
+    const dy = speed(r.top + EDGE - y) * -1 + speed(y - (r.bottom - EDGE));
+    const before = [scroller.scrollLeft, scroller.scrollTop];
+    if (dx || dy) scroller.scrollBy(dx, dy);
+    if (scroller.scrollLeft !== before[0] || scroller.scrollTop !== before[1]) edge.handler(edge.ev);
+    if (edge) edge.frame = requestAnimationFrame(edgeStep);
+  }
+  function stopEdgeScroll() {
+    if (edge) cancelAnimationFrame(edge.frame);
+    edge = null;
   }
 
   // Drag a block by its body to move it. Once the pointer has gone a few pixels, every drop the
@@ -186,10 +226,12 @@
     }
     const hit = (document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null)?.closest<HTMLElement>('[data-target]');
     move = { ...m, x: at.x, y: at.y, hover: hit ? Number(hit.dataset.target) : null };
+    edgeScroll(ev, pressMove);
   }
   function endMove() {
     window.removeEventListener('pointermove', pressMove);
     window.removeEventListener('pointerup', pressUp);
+    stopEdgeScroll();
     press = null;
     move = null;
   }
@@ -461,7 +503,8 @@
       </div>
     {/if}
     {#if hovered}
-      <div class="drop-label" style:left="{move.x + 18}px" style:top="{move.y + 22}px">
+      <!-- text at its normal size whatever the zoom, by the pointer -->
+      <div class="drop-label" style:zoom={1 / scale} style:left="{(move.x + 18) * scale}px" style:top="{(move.y + 22) * scale}px">
         <div>{hovered.label}</div>
         <div class="dim">
           {hovered.moved.length > 1 ? `${hovered.moved.length} blocks move: you'll be asked first` : 'only this block moves'}
