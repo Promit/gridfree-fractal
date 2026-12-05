@@ -1,0 +1,14 @@
+# Upstream clones (ForgeFX, forgefx-midi, Axis) are their own git repos; see README.md
+vendor/
+
+node_modules/
+dist/
+*.log
+
+# Personal Claude Code settings
+.claude/settings.local.json
+
+# OS clutter
+Thumbs.db
+desktop.ini
+.DS_Store

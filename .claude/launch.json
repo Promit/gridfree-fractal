@@ -1,0 +1,23 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "chain",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev", "--prefix", "D:/Projects/Fractal-UI/app"],
+      "port": 5180
+    },
+    {
+      "name": "forgefx",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev", "--prefix", "D:/Projects/Fractal-UI/vendor/ForgeFX/server"],
+      "port": 5056
+    },
+    {
+      "name": "axis",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev", "--prefix", "D:/Projects/Fractal-UI/vendor/Axis"],
+      "port": 5173
+    }
+  ]
+}

@@ -1,0 +1,150 @@
+{
+ "model": "fm9",
+ "name": "Devs Gift Of Tone FM9",
+ "rows": 6,
+ "cols": 14,
+ "cells": [
+  {
+   "row": 2,
+   "col": 0,
+   "effectId": 37,
+   "name": "Input 1",
+   "isShunt": false,
+   "routeFlag": 0,
+   "fromRows": []
+  },
+  {
+   "row": 1,
+   "col": 1,
+   "effectId": 94,
+   "name": "Wah 1",
+   "isShunt": false,
+   "routeFlag": 4,
+   "fromRows": [
+    2
+   ]
+  },
+  {
+   "row": 2,
+   "col": 1,
+   "effectId": 102,
+   "name": "Vol/Pan 1",
+   "isShunt": false,
+   "routeFlag": 4,
+   "fromRows": [
+    2
+   ]
+  },
+  {
+   "row": 1,
+   "col": 2,
+   "effectId": 1024,
+   "name": "Shunt 1",
+   "isShunt": true,
+   "routeFlag": 6,
+   "fromRows": [
+    1,
+    2
+   ]
+  },
+  {
+   "row": 1,
+   "col": 3,
+   "effectId": 118,
+   "name": "Drive 1",
+   "isShunt": false,
+   "routeFlag": 2,
+   "fromRows": [
+    1
+   ]
+  },
+  {
+   "row": 1,
+   "col": 4,
+   "effectId": 1025,
+   "name": "Shunt 2",
+   "isShunt": true,
+   "routeFlag": 2,
+   "fromRows": [
+    1
+   ]
+  },
+  {
+   "row": 1,
+   "col": 5,
+   "effectId": 58,
+   "name": "Amp 1",
+   "isShunt": false,
+   "routeFlag": 2,
+   "fromRows": [
+    1
+   ]
+  },
+  {
+   "row": 1,
+   "col": 6,
+   "effectId": 62,
+   "name": "Cab 1",
+   "isShunt": false,
+   "routeFlag": 2,
+   "fromRows": [
+    1
+   ]
+  },
+  {
+   "row": 1,
+   "col": 7,
+   "effectId": 70,
+   "name": "Delay 1",
+   "isShunt": false,
+   "routeFlag": 2,
+   "fromRows": [
+    1
+   ]
+  },
+  {
+   "row": 1,
+   "col": 8,
+   "effectId": 1026,
+   "name": "Shunt 3",
+   "isShunt": true,
+   "routeFlag": 2,
+   "fromRows": [
+    1
+   ]
+  },
+  {
+   "row": 1,
+   "col": 9,
+   "effectId": 54,
+   "name": "PEQ 1",
+   "isShunt": false,
+   "routeFlag": 2,
+   "fromRows": [
+    1
+   ]
+  },
+  {
+   "row": 1,
+   "col": 10,
+   "effectId": 1027,
+   "name": "Shunt 4",
+   "isShunt": true,
+   "routeFlag": 2,
+   "fromRows": [
+    1
+   ]
+  },
+  {
+   "row": 1,
+   "col": 11,
+   "effectId": 42,
+   "name": "Output 1",
+   "isShunt": false,
+   "routeFlag": 2,
+   "fromRows": [
+    1
+   ]
+  }
+ ]
+}

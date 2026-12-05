@@ -1,0 +1,71 @@
+# Fractal-UI — dynamic signal-chain editor prototype
+
+An alternate editor view for Fractal gen-3 floorboards (FM9, FM3; Axe-Fx III should work too). The device's fixed routing
+grid (6×14 on the FM9, 4×12 on the FM3) is treated as an implementation detail. The editor shows only the blocks
+and how they connect, with blank cells and shunts collapsed and blocks rearranged around a straight main line.
+Edits are made on that chain and compiled back to grid placements, shunts and cables.
+
+```
+app/        the prototype (Vite + Svelte 5 + TypeScript)
+vendor/     upstream clones: ForgeFX (HTTP API), forgefx-midi (codec), Axis (reference UI) — see "Local patches"
+.claude/    launch.json: forgefx (:5056), chain (:5180), axis (:5173)
+```
+
+## Running
+
+```powershell
+npm run dev --prefix vendor/ForgeFX/server   # device API on :5056; owns the FM9's MIDI port (close FM9-Edit first)
+npm run dev --prefix app                     # editor on http://localhost:5180 (proxies /api to :5056)
+```
+
+The source menu picks **Live device** or an offline preset on a mock device. Offline presets: two real decoded
+dumps (FM9 and FM3), a synthetic twin-amp rig, a snapshot, and an empty grid. The mock follows the same rules
+as the hardware (listed below), so edits behave the same offline.
+
+Live editing starts **locked**. The lock button allows edits to the preset loaded *right now* only. Before every
+batch of writes the editor checks the preset number again, and it locks itself if the preset changes, whether
+from the front panel or anywhere else (it polls every 4 s). Writes go to the edit buffer only. The editor never
+stores presets or switches between them.
+
+`npm test --prefix app` runs the model tests: grid↔chain, layout, compile, diff, and device-rule round trips.
+Test fixtures come from `npm run fixtures --prefix app`, which decodes the `.syx` dumps that ship with ForgeFX's
+tests and snapshots the block catalog from a running ForgeFX.
+
+## How it works (`app/src/lib/model`)
+
+| Step | File | What |
+|---|---|---|
+| grid → chain | `chain.ts` | Follows cables through shunts so only block→block edges remain. |
+| chain → view | `layout.ts` | x = longest-path layer, with Outputs pinned to the right. The spine is the path along the device's main row; other paths get lanes above or below, on the side they sit on the grid. A connection that would run through a block gets a detour lane. Empty lanes are removed. |
+| edit | `ops.ts` | Insert on a connection, branch up/down, add a block in parallel above/below, insert before/after, remove (bridges the gap only where no other path carries the signal), connect, disconnect. |
+| chain → grid | `compile.ts` | Stable placement: blocks stay put unless an input pushes them right, and new blocks go where they were added. Long connections get shunt runs, which are shared only when their source or their destination is the same. Falls back to the visual layout, then a fresh layout, when there isn't room. |
+| grid → writes | `diff.ts` | Clears, then places, then cables, and only for what changed. Each batch is read back and checked against the plan (✓ in the Writes panel). |
+
+## What the FM9 itself showed (fw 12.0, preset 402, 2026-12-04)
+
+- Placing a block never wires it up. Cables are separate writes, and they only join adjacent columns (any row to any row).
+- Clearing a cell drops the cables into and out of it.
+- A block can be on the grid only once, so a move is clear-then-place. **Block settings survive the move** (a Delay's mix stayed at 50%).
+- Every shunt needs its own id (1024 + n).
+- Output need not be in the last column.
+- Writes through ForgeFX take about 0.5 s each, so a 14-write edit takes around 7 s.
+
+## Local patches (vendor/forgefx-midi)
+
+The cable frame (`fn 0x01 sub 0x35`) is plain bit-packing of the source and destination cell indices,
+`pos = (col−1)·rows + (row−1)`, for every grid size:
+
+```
+b21 = fromPos >> 1     b22 = (fromPos & 1) << 6 | toPos >> 2     b23 = (toPos & 3) << 5
+```
+
+Upstream uses a fitted 6-row formula ("colTerm/destSign"). It gives wrong bytes for 162 of the 468 possible FM9 cables, and it
+refuses the 36 with a row-1 source in an even column. On the FM9 those frames return `ok` and **silently do nothing**: `r3c2→r1c3`
+and upstream's own `r2c1→r2c2` golden (`00 41 20`) both placed no cable. The bit-packed frames for the same cables,
+and for one cable in every category where the two formulas differ, all wired correctly. The FM3 4-row formula
+is the same bit-packing, which is why the FM3 was never affected.
+
+The patch is in `src/gen3/axe-fx-iii/setParam.ts`, and the goldens are updated in
+`test/gen3/axe-fx-iii/routing.test.ts`. All forgefx-midi (139) and ForgeFX (74 suites) tests pass. Upstream should
+hear about this. Until it is fixed there, re-apply `patches/forgefx-midi-cable-encoding.patch` after re-cloning (`git -C vendor/forgefx-midi apply ../../patches/forgefx-midi-cable-encoding.patch`, then `npm run build` there).
+Axe-Fx III frames change the same way but have not been tried on a III.

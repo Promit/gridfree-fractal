@@ -1,0 +1,650 @@
+[
+ {
+  "effectId": 58,
+  "name": "Amp 1",
+  "label": "Amp",
+  "family": "amp",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 59,
+  "name": "Amp 2",
+  "label": "Amp",
+  "family": "amp",
+  "group": "block",
+  "instance": 2
+ },
+ {
+  "effectId": 62,
+  "name": "Cab 1",
+  "label": "Cab",
+  "family": "cab",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 63,
+  "name": "Cab 2",
+  "label": "Cab",
+  "family": "cab",
+  "group": "block",
+  "instance": 2
+ },
+ {
+  "effectId": 78,
+  "name": "Chorus 1",
+  "label": "Chorus",
+  "family": "chorus",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 79,
+  "name": "Chorus 2",
+  "label": "Chorus",
+  "family": "chorus",
+  "group": "block",
+  "instance": 2
+ },
+ {
+  "effectId": 46,
+  "name": "Compressor 1",
+  "label": "Compressor",
+  "family": "comp",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 47,
+  "name": "Compressor 2",
+  "label": "Compressor",
+  "family": "comp",
+  "group": "block",
+  "instance": 2
+ },
+ {
+  "effectId": 70,
+  "name": "Delay 1",
+  "label": "Delay",
+  "family": "delay",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 71,
+  "name": "Delay 2",
+  "label": "Delay",
+  "family": "delay",
+  "group": "block",
+  "instance": 2
+ },
+ {
+  "effectId": 118,
+  "name": "Drive 1",
+  "label": "Drive",
+  "family": "drive",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 119,
+  "name": "Drive 2",
+  "label": "Drive",
+  "family": "drive",
+  "group": "block",
+  "instance": 2
+ },
+ {
+  "effectId": 120,
+  "name": "Drive 3",
+  "label": "Drive",
+  "family": "drive",
+  "group": "block",
+  "instance": 3
+ },
+ {
+  "effectId": 122,
+  "name": "Enhancer 1",
+  "label": "Enhancer",
+  "family": "enhancer",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 123,
+  "name": "Enhancer 2",
+  "label": "Enhancer",
+  "family": "enhancer",
+  "group": "block",
+  "instance": 2
+ },
+ {
+  "effectId": 114,
+  "name": "Filter 1",
+  "label": "Filter",
+  "family": "filter",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 115,
+  "name": "Filter 2",
+  "label": "Filter",
+  "family": "filter",
+  "group": "block",
+  "instance": 2
+ },
+ {
+  "effectId": 116,
+  "name": "Filter 3",
+  "label": "Filter",
+  "family": "filter",
+  "group": "block",
+  "instance": 3
+ },
+ {
+  "effectId": 117,
+  "name": "Filter 4",
+  "label": "Filter",
+  "family": "filter",
+  "group": "block",
+  "instance": 4
+ },
+ {
+  "effectId": 82,
+  "name": "Flanger 1",
+  "label": "Flanger",
+  "family": "flanger",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 83,
+  "name": "Flanger 2",
+  "label": "Flanger",
+  "family": "flanger",
+  "group": "block",
+  "instance": 2
+ },
+ {
+  "effectId": 98,
+  "name": "Formant 1",
+  "label": "Formant",
+  "family": "formant",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 99,
+  "name": "Formant 2",
+  "label": "Formant",
+  "family": "formant",
+  "group": "block",
+  "instance": 2
+ },
+ {
+  "effectId": 146,
+  "name": "Gate 1",
+  "label": "Gate Expander",
+  "family": "gate",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 147,
+  "name": "Gate 2",
+  "label": "Gate Expander",
+  "family": "gate",
+  "group": "block",
+  "instance": 2
+ },
+ {
+  "effectId": 148,
+  "name": "Gate 3",
+  "label": "Gate Expander",
+  "family": "gate",
+  "group": "block",
+  "instance": 3
+ },
+ {
+  "effectId": 149,
+  "name": "Gate 4",
+  "label": "Gate Expander",
+  "family": "gate",
+  "group": "block",
+  "instance": 4
+ },
+ {
+  "effectId": 50,
+  "name": "Graphic EQ 1",
+  "label": "Graphic EQ",
+  "family": "geq",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 51,
+  "name": "Graphic EQ 2",
+  "label": "Graphic EQ",
+  "family": "geq",
+  "group": "block",
+  "instance": 2
+ },
+ {
+  "effectId": 52,
+  "name": "Graphic EQ 3",
+  "label": "Graphic EQ",
+  "family": "geq",
+  "group": "block",
+  "instance": 3
+ },
+ {
+  "effectId": 53,
+  "name": "Graphic EQ 4",
+  "label": "Graphic EQ",
+  "family": "geq",
+  "group": "block",
+  "instance": 4
+ },
+ {
+  "effectId": 37,
+  "name": "Input 1",
+  "label": "Input",
+  "family": "input",
+  "group": "in",
+  "instance": 1
+ },
+ {
+  "effectId": 38,
+  "name": "Input 2",
+  "label": "Input",
+  "family": "input",
+  "group": "in",
+  "instance": 2
+ },
+ {
+  "effectId": 39,
+  "name": "Input 3",
+  "label": "Input",
+  "family": "input",
+  "group": "in",
+  "instance": 3
+ },
+ {
+  "effectId": 40,
+  "name": "Input 4",
+  "label": "Input",
+  "family": "input",
+  "group": "in",
+  "instance": 4
+ },
+ {
+  "effectId": 166,
+  "name": "Looper",
+  "label": "Looper",
+  "family": "looper",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 138,
+  "name": "Megatap Delay 1",
+  "label": "Megatap Delay",
+  "family": "megatap",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 139,
+  "name": "Megatap Delay 2",
+  "label": "Megatap Delay",
+  "family": "megatap",
+  "group": "block",
+  "instance": 2
+ },
+ {
+  "effectId": 126,
+  "name": "Mixer 1",
+  "label": "Mixer",
+  "family": "mixer",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 127,
+  "name": "Mixer 2",
+  "label": "Mixer",
+  "family": "mixer",
+  "group": "block",
+  "instance": 2
+ },
+ {
+  "effectId": 128,
+  "name": "Mixer 3",
+  "label": "Mixer",
+  "family": "mixer",
+  "group": "block",
+  "instance": 3
+ },
+ {
+  "effectId": 129,
+  "name": "Mixer 4",
+  "label": "Mixer",
+  "family": "mixer",
+  "group": "block",
+  "instance": 4
+ },
+ {
+  "effectId": 154,
+  "name": "Multiband Comp 1",
+  "label": "Multiband Comp",
+  "family": "multicomp",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 155,
+  "name": "Multiband Comp 2",
+  "label": "Multiband Comp",
+  "family": "multicomp",
+  "group": "block",
+  "instance": 2
+ },
+ {
+  "effectId": 191,
+  "name": "Multiplexer 1",
+  "label": "Multiplexer",
+  "family": "multiplexer",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 192,
+  "name": "Multiplexer 2",
+  "label": "Multiplexer",
+  "family": "multiplexer",
+  "group": "block",
+  "instance": 2
+ },
+ {
+  "effectId": 74,
+  "name": "Multitap Delay 1",
+  "label": "Multitap Delay",
+  "family": "multitap",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 75,
+  "name": "Multitap Delay 2",
+  "label": "Multitap Delay",
+  "family": "multitap",
+  "group": "block",
+  "instance": 2
+ },
+ {
+  "effectId": 42,
+  "name": "Output 1",
+  "label": "Output",
+  "family": "output",
+  "group": "out",
+  "instance": 1
+ },
+ {
+  "effectId": 43,
+  "name": "Output 2",
+  "label": "Output",
+  "family": "output",
+  "group": "out",
+  "instance": 2
+ },
+ {
+  "effectId": 44,
+  "name": "Output 3",
+  "label": "Output",
+  "family": "output",
+  "group": "out",
+  "instance": 3
+ },
+ {
+  "effectId": 54,
+  "name": "Parametric EQ 1",
+  "label": "Parametric EQ",
+  "family": "peq",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 55,
+  "name": "Parametric EQ 2",
+  "label": "Parametric EQ",
+  "family": "peq",
+  "group": "block",
+  "instance": 2
+ },
+ {
+  "effectId": 56,
+  "name": "Parametric EQ 3",
+  "label": "Parametric EQ",
+  "family": "peq",
+  "group": "block",
+  "instance": 3
+ },
+ {
+  "effectId": 57,
+  "name": "Parametric EQ 4",
+  "label": "Parametric EQ",
+  "family": "peq",
+  "group": "block",
+  "instance": 4
+ },
+ {
+  "effectId": 90,
+  "name": "Phaser 1",
+  "label": "Phaser",
+  "family": "phaser",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 91,
+  "name": "Phaser 2",
+  "label": "Phaser",
+  "family": "phaser",
+  "group": "block",
+  "instance": 2
+ },
+ {
+  "effectId": 110,
+  "name": "Pitch",
+  "label": "Pitch",
+  "family": "pitch",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 178,
+  "name": "Plex Delay",
+  "label": "Plex Delay",
+  "family": "plex",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 162,
+  "name": "Resonator 1",
+  "label": "Resonator",
+  "family": "resonator",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 163,
+  "name": "Resonator 2",
+  "label": "Resonator",
+  "family": "resonator",
+  "group": "block",
+  "instance": 2
+ },
+ {
+  "effectId": 186,
+  "name": "Return 1",
+  "label": "Return",
+  "family": "return",
+  "group": "loop",
+  "instance": 1
+ },
+ {
+  "effectId": 187,
+  "name": "Return 2",
+  "label": "Return",
+  "family": "return",
+  "group": "loop",
+  "instance": 2
+ },
+ {
+  "effectId": 66,
+  "name": "Reverb 1",
+  "label": "Reverb",
+  "family": "reverb",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 67,
+  "name": "Reverb 2",
+  "label": "Reverb",
+  "family": "reverb",
+  "group": "block",
+  "instance": 2
+ },
+ {
+  "effectId": 150,
+  "name": "Ring Modulator",
+  "label": "Ring Modulator",
+  "family": "ringmod",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 86,
+  "name": "Rotary 1",
+  "label": "Rotary",
+  "family": "rotary",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 87,
+  "name": "Rotary 2",
+  "label": "Rotary",
+  "family": "rotary",
+  "group": "block",
+  "instance": 2
+ },
+ {
+  "effectId": 182,
+  "name": "Send 1",
+  "label": "Send",
+  "family": "send",
+  "group": "loop",
+  "instance": 1
+ },
+ {
+  "effectId": 183,
+  "name": "Send 2",
+  "label": "Send",
+  "family": "send",
+  "group": "loop",
+  "instance": 2
+ },
+ {
+  "effectId": 130,
+  "name": "Synth",
+  "label": "Synth",
+  "family": "synth",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 158,
+  "name": "Ten-Tap Delay 1",
+  "label": "Ten-Tap Delay",
+  "family": "tentap",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 159,
+  "name": "Ten-Tap Delay 2",
+  "label": "Ten-Tap Delay",
+  "family": "tentap",
+  "group": "block",
+  "instance": 2
+ },
+ {
+  "effectId": 106,
+  "name": "Tremolo 1",
+  "label": "Tremolo/Panner",
+  "family": "tremolo",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 107,
+  "name": "Tremolo 2",
+  "label": "Tremolo/Panner",
+  "family": "tremolo",
+  "group": "block",
+  "instance": 2
+ },
+ {
+  "effectId": 102,
+  "name": "Volume/Pan 1",
+  "label": "Volume/Pan",
+  "family": "volume",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 103,
+  "name": "Volume/Pan 2",
+  "label": "Volume/Pan",
+  "family": "volume",
+  "group": "block",
+  "instance": 2
+ },
+ {
+  "effectId": 104,
+  "name": "Volume/Pan 3",
+  "label": "Volume/Pan",
+  "family": "volume",
+  "group": "block",
+  "instance": 3
+ },
+ {
+  "effectId": 105,
+  "name": "Volume/Pan 4",
+  "label": "Volume/Pan",
+  "family": "volume",
+  "group": "block",
+  "instance": 4
+ },
+ {
+  "effectId": 94,
+  "name": "Wah 1",
+  "label": "Wah",
+  "family": "wah",
+  "group": "block",
+  "instance": 1
+ },
+ {
+  "effectId": 95,
+  "name": "Wah 2",
+  "label": "Wah",
+  "family": "wah",
+  "group": "block",
+  "instance": 2
+ }
+]

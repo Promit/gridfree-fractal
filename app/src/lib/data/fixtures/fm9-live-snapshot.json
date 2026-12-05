@@ -1,0 +1,160 @@
+{
+ "model": "fm9",
+ "name": "<EMPTY> (snapshot)",
+ "crcValid": true,
+ "rows": 6,
+ "cols": 14,
+ "scenes": [
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  ""
+ ],
+ "cells": [
+  {
+   "row": 2,
+   "col": 0,
+   "effectId": 37,
+   "name": "Input 1",
+   "isShunt": false,
+   "routeFlag": 0,
+   "fromRows": []
+  },
+  {
+   "row": 2,
+   "col": 1,
+   "effectId": 58,
+   "name": "Amp 1",
+   "isShunt": false,
+   "routeFlag": 4,
+   "fromRows": [
+    2
+   ]
+  },
+  {
+   "row": 0,
+   "col": 2,
+   "effectId": 66,
+   "name": "Reverb 1",
+   "isShunt": false,
+   "routeFlag": 4,
+   "fromRows": [
+    2
+   ]
+  },
+  {
+   "row": 2,
+   "col": 2,
+   "effectId": 1024,
+   "name": "Shunt 1",
+   "isShunt": true,
+   "routeFlag": 4,
+   "fromRows": [
+    2
+   ]
+  },
+  {
+   "row": 4,
+   "col": 2,
+   "effectId": 70,
+   "name": "Delay 1",
+   "isShunt": false,
+   "routeFlag": 0,
+   "fromRows": []
+  },
+  {
+   "row": 0,
+   "col": 3,
+   "effectId": 1030,
+   "name": "Shunt 7",
+   "isShunt": true,
+   "routeFlag": 1,
+   "fromRows": [
+    0
+   ]
+  },
+  {
+   "row": 1,
+   "col": 3,
+   "effectId": 1025,
+   "name": "Shunt 2",
+   "isShunt": true,
+   "routeFlag": 1,
+   "fromRows": [
+    0
+   ]
+  },
+  {
+   "row": 2,
+   "col": 3,
+   "effectId": 62,
+   "name": "Cab 1",
+   "isShunt": false,
+   "routeFlag": 4,
+   "fromRows": [
+    2
+   ]
+  },
+  {
+   "row": 2,
+   "col": 4,
+   "effectId": 42,
+   "name": "Output 1",
+   "isShunt": false,
+   "routeFlag": 5,
+   "fromRows": [
+    0,
+    2
+   ]
+  },
+  {
+   "row": 4,
+   "col": 4,
+   "effectId": 1026,
+   "name": "Shunt 3",
+   "isShunt": true,
+   "routeFlag": 2,
+   "fromRows": [
+    1
+   ]
+  },
+  {
+   "row": 4,
+   "col": 5,
+   "effectId": 1027,
+   "name": "Shunt 4",
+   "isShunt": true,
+   "routeFlag": 16,
+   "fromRows": [
+    4
+   ]
+  },
+  {
+   "row": 1,
+   "col": 6,
+   "effectId": 1029,
+   "name": "Shunt 6",
+   "isShunt": true,
+   "routeFlag": 16,
+   "fromRows": [
+    4
+   ]
+  },
+  {
+   "row": 5,
+   "col": 6,
+   "effectId": 1028,
+   "name": "Shunt 5",
+   "isShunt": true,
+   "routeFlag": 16,
+   "fromRows": [
+    4
+   ]
+  }
+ ],
+ "source": "dump"
+}

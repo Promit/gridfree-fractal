@@ -1,0 +1,279 @@
+diff --git a/src/gen3/axe-fx-iii/setParam.ts b/src/gen3/axe-fx-iii/setParam.ts
+index 4940972..b08536f 100644
+--- a/src/gen3/axe-fx-iii/setParam.ts
++++ b/src/gen3/axe-fx-iii/setParam.ts
+@@ -930,38 +930,33 @@ export function buildSetGridCell(opts: {
+ //   F0 00 01 74 <model> 01 35 00 00 00 00 00 <OP> 00 00 00 00 00
+ //   00 02 00 <b21> <b22> <b23> <cks> F7
+ //
+-// Two formulas, branched by grid row count:
++// One encoding for every grid size: the source and destination cell indices,
++// numbered column-major from 0, bit-packed into b21..b23:
++//   fromPos = (srcCol − 1) × rows + (srcRow − 1)
++//   toPos   = srcCol × rows + (destRow − 1)          ← dest column = srcCol + 1
++//   b21     = fromPos >> 1
++//   b22     = ((fromPos & 1) << 6) | (toPos >> 2)
++//   b23     = (toPos & 3) << 5
++//
++// ── 4-row grids (FM3 model=0x11) ──────────────────────────────────
++// Matches the FM3-Edit loopMIDI decode (10 cables, 2026-06-05) exactly:
++// there toPos >> 2 = srcCol and (toPos & 3) = destRow − 1.
+ //
+ // ── 6-row grids (III model=0x10, FM9 model=0x12) ─────────────────
+-// Decoded via FM9-Edit loopMIDI (26 cables, 2026-06-05):
+-//   srcGp    = (srcCol − 1) × 6 + (srcRow − 1)
+-//   b21      = floor(srcGp / 2)
+-//   colTerm  = floor(3·(srcCol−1)/2) + 1
+-//   destSign = destRow >= 3 ? 1 : 0
++// This replaces a formula fitted to FM9-Edit captures (2026-06-05):
++//   colTerm  = floor(3·(srcCol−1)/2) + 1;  destSign = destRow >= 3 ? 1 : 0
+ //   b22      = ((srcGp & 1) << 6) | (colTerm + destSign)
+ //   b23      = ((|destRow−3| + (srcCol even ? 2 : 0)) % 4) << 5
+-// Row-1 even srcCol refused — encoding not yet captured (6-row only).
+-//
+-// CANDIDATE FILL (community, hardware-unconfirmed): the MIT-licensed
+-// `ai-tone-assistant` project encodes cables from an explicit from/to pair:
+-//   from_pos = (srcCol−1)·6 + (srcRow−1);  to_pos = (destCol−1)·6 + (destRow−1)
+-//   d9 = from_pos >> 1                       ← equals our b21 = floor(srcGp/2)
+-//   d10 = (to_pos >> 2) | ((from_pos & 1) << 6)
+-//   d11 = (to_pos & 3) << 5
+-// This is byte-IDENTICAL to ours for the captured corpus (source rows 2-3);
+-// it DIVERGES at source row 1 and predicts the row-1 even-col fill we refuse.
+-// Do NOT adopt into the active path: his row-1 prediction is itself
+-// hardware-unconfirmed and his low-bits model differs from our colTerm/
+-// destSign law, so it could regress validated cells. Close it with a
+-// source-row-1 capture (r1c2→r1c3) before wiring.
+-//
+-// ── 4-row grids (FM3 model=0x11) ──────────────────────────────────
+-// Decoded via FM3-Edit loopMIDI (10 cables, 2026-06-05):
+-//   srcGp    = (srcCol − 1) × 4 + (srcRow − 1)
+-//   b21      = floor(srcGp / 2)
+-//   b22      = ((srcGp & 1) << 6) | srcCol       ← colTerm = srcCol; no destSign
+-//   b23      = (destRow − 1) << 5                 ← linear 1-indexed encoding
+-// All rows 1-4 and all srcCol parity (including row-1 even-col) work.
++// which agrees with the bit-packing on the captured cells but not elsewhere:
++// it gives other bytes for 162 of the 468 FM9 cables (destination row 2 from
++// odd columns; destination rows 1, 2, 5 and 6 from even columns) and refused
++// the 36 with a row-1 source in an even column. An FM9 (fw 12.0) acks the
++// wrong frames and places no cable. The bit-packing is the community
++// "candidate fill" from the MIT-licensed `ai-tone-assistant` project that
++// this comment used to hold back pending hardware confirmation; on an FM9
++// (fw 12.0, 2026-12-04) it wired one cable from every category where the
++// formulas differ, including the row-1 even-column source r1c4→r3c5.
++// Untested on an Axe-Fx III, which shares the 6-row grid.
+ 
+ const GRID_ROUTING_SUB_ACTION = 0x35;
+ export const ROUTING_OP_CONNECT = 0x01;
+@@ -974,9 +969,8 @@ export const ROUTING_OP_DISCONNECT = 0x02;
+  * `op`: `ROUTING_OP_CONNECT` (0x01) or `ROUTING_OP_DISCONNECT` (0x02).
+  * Defaults to connect.
+  *
+- * `rows`: 6 for III/FM9 (default), 4 for FM3. The formulas for b22/b23
+- * differ between 6-row and 4-row grids (both byte-confirmed from
+- * FM9-Edit and FM3-Edit loopMIDI captures, 2026-06-05).
++ * `rows`: 6 for III/FM9 (default), 4 for FM3. Both grid sizes use the same
++ * encoding: the source and destination cell indices, bit-packed (see below).
+  */
+ export function buildSetGridRouting(opts: {
+   srcRow: number;
+@@ -1004,34 +998,20 @@ export function buildSetGridRouting(opts: {
+   if (op !== ROUTING_OP_CONNECT && op !== ROUTING_OP_DISCONNECT) {
+     throw new Error(`buildSetGridRouting: op must be ROUTING_OP_CONNECT (0x01) or ROUTING_OP_DISCONNECT (0x02): ${op}`);
+   }
+-  // Row-1 even-col is only unresolved on 6-row grids. FM3 (4-row) encodes
+-  // them correctly with the 4-row formula (confirmed cable r1c2→r1c3).
+-  if (rows === 6 && srcRow === 1 && srcCol % 2 === 0) {
+-    throw new Error(
+-      `buildSetGridRouting: source row=1 even column (col ${srcCol}) is not yet decoded ` +
+-        `for 6-row grids. Capture r1c${srcCol}→r1c${srcCol + 1}, r1c${srcCol}→r3c${srcCol + 1}, ` +
+-        `r1c${srcCol}→r5c${srcCol + 1} with FM9-Edit or III-Edit to close this corner.`,
+-    );
+-  }
+-
++  // The 3 address bytes are the source and destination cell indices bit-packed,
++  // with cells numbered column-major from 0:
++  //   fromPos = (srcCol-1)*rows + (srcRow-1);  toPos = srcCol*rows + (destRow-1)
++  //   b21 = fromPos >> 1;  b22 = ((fromPos & 1) << 6) | (toPos >> 2);  b23 = (toPos & 3) << 5
++  // For rows=4 this is exactly the FM3 formula. For rows=6 it replaces the fitted
++  // colTerm/destSign formula, which gave wrong bytes for destination rows 1, 2, 5
++  // and 6 in many columns; an FM9 (fw 12.0) acks those frames and places no cable.
++  // Hardware-checked on an FM9: r2c1→r2c2, r3c2→r1c3, r1c3→r2c4, r2c4→r5c5,
++  // r5c6→r6c7, r5c6→r2c7 and the previously refused row-1 even-column source r1c4→r3c5.
+   const srcGp = (srcCol - 1) * rows + (srcRow - 1);
+-  const b21 = Math.floor(srcGp / 2);
+-  let b22: number;
+-  let b23: number;
+-
+-  if (rows === 4) {
+-    // FM3 4-row formula (10/10 byte-confirmed, FM3-Edit loopMIDI, 2026-06-05):
+-    //   colTerm = srcCol (linear, no 3/2 scaling); no destSign.
+-    //   b23 = (destRow-1)*32 (simple 0-indexed row, no mod-4 wrap).
+-    b22 = ((srcGp & 1) << 6) | srcCol;
+-    b23 = (destRow - 1) << 5;
+-  } else {
+-    // 6-row formula (III/FM9, 26/26 byte-confirmed, FM9-Edit loopMIDI, 2026-06-05):
+-    const colTerm = Math.floor((3 * (srcCol - 1)) / 2) + 1;
+-    const destSign = destRow >= 3 ? 1 : 0;
+-    b22 = ((srcGp & 1) << 6) | (colTerm + destSign);
+-    b23 = ((Math.abs(destRow - 3) + (srcCol % 2 === 0 ? 2 : 0)) % 4) << 5;
+-  }
++  const toPos = srcCol * rows + (destRow - 1);
++  const b21 = srcGp >> 1;
++  const b22 = ((srcGp & 1) << 6) | (toPos >> 2);
++  const b23 = (toPos & 3) << 5;
+ 
+   // Payload layout (bytes after fn=0x01):
+   // [sub=0x35, 0, 0, 0, 0, 0, OP, 0, 0, 0, 0, 0, 0, 0x02, 0, b21, b22, b23]
+diff --git a/test/gen3/axe-fx-iii/routing.test.ts b/test/gen3/axe-fx-iii/routing.test.ts
+index 187d6c5..396eb19 100644
+--- a/test/gen3/axe-fx-iii/routing.test.ts
++++ b/test/gen3/axe-fx-iii/routing.test.ts
+@@ -7,15 +7,19 @@
+  *   FM3:        4 rows × 12 cols (model 0x11) — 4-row routing decoded (FM3-Edit loopMIDI)
+  *   VP4:        serial 4-slot     (model 0x14) — no routing primitive
+  *
+- * Wire encoding formula (6-row grids only, validated against 24 FM9-Edit
+- * loopMIDI captures, 2026-06-05):
++ * Wire encoding (every grid size): the source and destination cell indices,
++ * numbered column-major from 0, bit-packed into b21..b23:
+  *
+- *   srcGp    = (srcCol - 1) * 6 + (srcRow - 1)
+- *   b21      = floor(srcGp / 2)
+- *   colTerm  = floor(3 * (srcCol - 1) / 2) + 1
+- *   destSign = destRow >= 3 ? 1 : 0
+- *   b22      = ((srcGp & 1) << 6) | (colTerm + destSign)
+- *   b23      = ((|destRow - 3| + (srcCol % 2 === 0 ? 2 : 0)) % 4) << 5
++ *   fromPos = (srcCol - 1) * rows + (srcRow - 1)
++ *   toPos   = srcCol * rows + (destRow - 1)
++ *   b21     = fromPos >> 1
++ *   b22     = ((fromPos & 1) << 6) | (toPos >> 2)
++ *   b23     = (toPos & 3) << 5
++ *
++ * The 4-row case is the FM3 formula confirmed from FM3-Edit captures. The 6-row
++ * case replaces a fitted colTerm/destSign formula; the goldens below whose bytes
++ * changed (destination row 2, and the row-1 even-column source) were checked on
++ * an FM9 (fw 12.0): the old bytes are acked but place no cable, the new ones wire.
+  *
+  * Frame layout (26 bytes):
+  *   F0 00 01 74 <model> 01 35 00 00 00 00 00 <OP> 00 00 00 00 00 00 02 00 <b21> <b22> <b23> <cs> F7
+@@ -48,13 +52,15 @@ const cases: Array<() => void> = [];
+ // ─── CONNECT goldens ──────────────────────────────────────────────────────────
+ 
+ // Case 1: r2c1 → r2c2 — same-row serial forward (most common topology).
++// b23 was 0x20 under the old 6-row formula; on an FM9 those bytes place no cable,
++// while 0x60 wires r2c1→r2c2.
+ // FM9 and III both golden to verify model-byte propagation: only bytes[4]
+ // (model) and bytes[24] (checksum) differ; payload bytes[6..23] are identical.
+ cases.push(() => {
+   const fm9 = createModernFractalCodec(FM9).buildSetGridRouting({ srcRow: 2, srcCol: 1, destRow: 2 });
+   const iii = createModernFractalCodec(III).buildSetGridRouting({ srcRow: 2, srcCol: 1, destRow: 2 });
+-  const wantFm9 = parseHex('f0 00 01 74 12 01 35 00 00 00 00 00 01 00 00 00 00 00 00 02 00 00 41 20 41 f7');
+-  const wantIii = parseHex('f0 00 01 74 10 01 35 00 00 00 00 00 01 00 00 00 00 00 00 02 00 00 41 20 43 f7');
++  const wantFm9 = parseHex('f0 00 01 74 12 01 35 00 00 00 00 00 01 00 00 00 00 00 00 02 00 00 41 60 01 f7');
++  const wantIii = parseHex('f0 00 01 74 10 01 35 00 00 00 00 00 01 00 00 00 00 00 00 02 00 00 41 60 03 f7');
+   assert(fm9.length === wantFm9.length && fm9.every((b, i) => b === wantFm9[i]),
+     `FM9 r2c1→r2c2: [${hexStr(fm9)}]`);
+   assert(iii.length === wantIii.length && iii.every((b, i) => b === wantIii[i]),
+@@ -88,13 +94,13 @@ cases.push(() => {
+ // Typical for two col-1 blocks fanning into a single row-2 chain.
+ cases.push(() => {
+   const got = createModernFractalCodec(FM9).buildSetGridRouting({ srcRow: 3, srcCol: 1, destRow: 2 });
+-  const want = parseHex('f0 00 01 74 12 01 35 00 00 00 00 00 01 00 00 00 00 00 00 02 00 01 01 20 00 f7');
++  const want = parseHex('f0 00 01 74 12 01 35 00 00 00 00 00 01 00 00 00 00 00 00 02 00 01 01 60 40 f7');
+   assert(got.length === want.length && got.every((b, i) => b === want[i]),
+     `FM9 r3c1→r2c2: [${hexStr(got)}]`);
+ });
+ 
+ // Case 5: r4c1 → r6c2 — lower rows, cross-row.
+-// srcGp=3, b21=1; colTerm=1, destSign=1; b22=(1<<6)|(1+1)=66=0x42; b23=(3%4)<<5=0x60
++// fromPos=3, toPos=11; b21=1; b22=(1<<6)|(11>>2)=0x42; b23=(11&3)<<5=0x60
+ // cs=(A0^01^42^60)&7F=(A1^42=E3,E3^60=83)&7F=0x03
+ cases.push(() => {
+   const got = createModernFractalCodec(FM9).buildSetGridRouting({ srcRow: 4, srcCol: 1, destRow: 6 });
+@@ -104,7 +110,7 @@ cases.push(() => {
+ });
+ 
+ // Case 6: r5c1 → r5c2 — row 5, same-row serial.
+-// srcGp=4, b21=2; colTerm=1, destSign=1 (5>=3); b22=(0<<6)|(1+1)=2=0x02; b23=(2%4)<<5=0x40
++// fromPos=4, toPos=10; b21=2; b22=(0<<6)|(10>>2)=0x02; b23=(10&3)<<5=0x40
+ // cs=(A0^02^02^40)&7F=(A0^40)&7F=E0&7F=0x60
+ cases.push(() => {
+   const got = createModernFractalCodec(FM9).buildSetGridRouting({ srcRow: 5, srcCol: 1, destRow: 5 });
+@@ -114,7 +120,7 @@ cases.push(() => {
+ });
+ 
+ // Case 7: r6c1 → r6c2 — bottom row, same-row serial.
+-// srcGp=5, b21=2; colTerm=1, destSign=1 (6>=3); b22=(1<<6)|(1+1)=66=0x42; b23=(3%4)<<5=0x60
++// fromPos=5, toPos=11; b21=2; b22=(1<<6)|(11>>2)=0x42; b23=(11&3)<<5=0x60
+ // cs=(A0^02^42^60)&7F=(A2^42=E0,E0^60=80)&7F=0x00
+ cases.push(() => {
+   const got = createModernFractalCodec(FM9).buildSetGridRouting({ srcRow: 6, srcCol: 1, destRow: 6 });
+@@ -141,10 +147,10 @@ cases.push(() => {
+ });
+ 
+ // Case 10: r2c2 → r2c3 — even srcCol, same-row.
+-// Exercises the even-srcCol formula branch (colTerm advances, b23 adds +2 offset).
++// Even source column, destination row 2: the old 6-row formula gave 03 42 60 here.
+ cases.push(() => {
+   const got = createModernFractalCodec(FM9).buildSetGridRouting({ srcRow: 2, srcCol: 2, destRow: 2 });
+-  const want = parseHex('f0 00 01 74 12 01 35 00 00 00 00 00 01 00 00 00 00 00 00 02 00 03 42 60 01 f7');
++  const want = parseHex('f0 00 01 74 12 01 35 00 00 00 00 00 01 00 00 00 00 00 00 02 00 03 43 20 40 f7');
+   assert(got.length === want.length && got.every((b, i) => b === want[i]),
+     `FM9 r2c2→r2c3: [${hexStr(got)}]`);
+ });
+@@ -153,7 +159,7 @@ cases.push(() => {
+ // Reverb branch on row 4 merging back into row 2 chain at col 4.
+ cases.push(() => {
+   const got = createModernFractalCodec(FM9).buildSetGridRouting({ srcRow: 4, srcCol: 3, destRow: 2 });
+-  const want = parseHex('f0 00 01 74 12 01 35 00 00 00 00 00 01 00 00 00 00 00 00 02 00 07 44 20 43 f7');
++  const want = parseHex('f0 00 01 74 12 01 35 00 00 00 00 00 01 00 00 00 00 00 00 02 00 07 44 60 03 f7');
+   assert(got.length === want.length && got.every((b, i) => b === want[i]),
+     `FM9 r4c3→r2c4: [${hexStr(got)}]`);
+ });
+@@ -178,9 +184,9 @@ cases.push(() => {
+ // The 6-row grid extends to col 14 (III/FM9). srcCol max = 13.
+ cases.push(() => {
+   const got = createModernFractalCodec(FM9).buildSetGridRouting({ srcRow: 2, srcCol: 13, destRow: 2 });
+-  // srcGp=(13-1)*6+(2-1)=73; b21=36=0x24; colTerm=floor(3*12/2)+1=18+1=19=0x13
+-  // destSign=0; b22=((73&1)<<6)|(19+0)=64|19=83=0x53; b23=(1+0)%4<<5=32=0x20
+-  const want = parseHex('f0 00 01 74 12 01 35 00 00 00 00 00 01 00 00 00 00 00 00 02 00 24 53 20 77 f7');
++  // fromPos=(13-1)*6+(2-1)=73, toPos=13*6+(2-1)=79; b21=36=0x24
++  // b22=((73&1)<<6)|(79>>2)=64|19=0x53; b23=(79&3)<<5=0x60
++  const want = parseHex('f0 00 01 74 12 01 35 00 00 00 00 00 01 00 00 00 00 00 00 02 00 24 53 60 37 f7');
+   assert(got.length === want.length && got.every((b, i) => b === want[i]),
+     `FM9 r2c13→r2c14: [${hexStr(got)}]`);
+ });
+@@ -193,7 +199,7 @@ cases.push(() => {
+   const got = createModernFractalCodec(FM9).buildSetGridRouting({
+     srcRow: 2, srcCol: 1, destRow: 2, op: ROUTING_OP_DISCONNECT,
+   });
+-  const want = parseHex('f0 00 01 74 12 01 35 00 00 00 00 00 02 00 00 00 00 00 00 02 00 00 41 20 42 f7');
++  const want = parseHex('f0 00 01 74 12 01 35 00 00 00 00 00 02 00 00 00 00 00 00 02 00 00 41 60 02 f7');
+   assert(got.length === want.length && got.every((b, i) => b === want[i]),
+     `FM9 r2c1→r2c2 DISCONNECT: [${hexStr(got)}]`);
+   assert(got[12] === ROUTING_OP_DISCONNECT, `op byte: got 0x${got[12].toString(16)}, want 0x02`);
+@@ -302,20 +308,11 @@ cases.push(() => {
+   assert(threw, 'rows=3 (invalid) should throw');
+ });
+ 
+-// Row-1 even-col: encoding not yet decoded (4 data points, pattern not closed).
++// Row-1 even-column source: no longer refused. An FM9 (fw 12.0) wired r1c4→r3c5 with these bytes.
+ cases.push(() => {
+-  let threw = false;
+-  try {
+-    createModernFractalCodec(FM9).buildSetGridRouting({ srcRow: 1, srcCol: 2, destRow: 1 });
+-  } catch { threw = true; }
+-  assert(threw, 'srcRow=1 srcCol=2 (even col) should throw');
+-});
+-cases.push(() => {
+-  let threw = false;
+-  try {
+-    createModernFractalCodec(FM9).buildSetGridRouting({ srcRow: 1, srcCol: 4, destRow: 1 });
+-  } catch { threw = true; }
+-  assert(threw, 'srcRow=1 srcCol=4 (even col) should throw');
++  const got = createModernFractalCodec(FM9).buildSetGridRouting({ srcRow: 1, srcCol: 4, destRow: 3 });
++  const want = parseHex('f0 00 01 74 12 01 35 00 00 00 00 00 01 00 00 00 00 00 00 02 00 09 06 40 6f f7');
++  assert(got.length === want.length && got.every((b, i) => b === want[i]), `FM9 r1c4→r3c5: [${hexStr(got)}]`);
+ });
+ 
+ // srcRow out of range.
