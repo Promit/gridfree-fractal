@@ -8,6 +8,12 @@
       "port": 5180
     },
     {
+      "name": "demo",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev:pages", "--prefix", "D:/Projects/Fractal-UI/app"],
+      "port": 5181
+    },
+    {
       "name": "forgefx",
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "dev", "--prefix", "D:/Projects/Fractal-UI/vendor/ForgeFX/server"],

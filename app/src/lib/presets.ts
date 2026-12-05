@@ -42,9 +42,11 @@ export interface MockPreset {
   grid: () => Grid;
 }
 
-export const MOCK_PRESETS: MockPreset[] = [
-  { id: 'gift', label: 'FM9 · Gift of Tone (decoded dump)', grid: () => giftOfTone as Grid },
-  { id: 'killing', label: 'Axe-Fx III · Killing (D): two lines, Input→Send and Return→Output (decoded dump)', grid: () => killingD as Grid },
+// Each preset backed by a dump sits behind a build-time flag (vite.config.ts), so a build that leaves
+// it out (VITE_PRESETS) does not bundle the dump at all.
+const ALL_PRESETS: MockPreset[] = [
+  ...(__WITH_GIFT__ ? [{ id: 'gift', label: 'FM9 · Gift of Tone (decoded dump)', grid: () => giftOfTone as Grid }] : []),
+  ...(__WITH_KILLING__ ? [{ id: 'killing', label: 'Axe-Fx III · Killing (D): two lines, Input→Send and Return→Output (decoded dump)', grid: () => killingD as Grid }] : []),
   {
     id: 'twin',
     label: 'FM9 · Twin amps + wet/dry (synthetic)',
@@ -64,7 +66,10 @@ export const MOCK_PRESETS: MockPreset[] = [
         [IN, COMP], [COMP, DRV], [DRV, AMP1], [DRV, AMP2], [AMP1, CAB1], [AMP2, CAB2], [CAB1, PEQ], [CAB2, PEQ], [PEQ, OUT]
       ])
   },
-  { id: 'snapshot', label: 'FM9 · Probe snapshot (preset 402)', grid: () => liveSnapshot as Grid },
-  { id: 'fm3', label: 'FM3 · Preset 5 (decoded dump)', grid: () => fm3Preset5 as Grid },
+  ...(__WITH_SNAPSHOT__ ? [{ id: 'snapshot', label: 'FM9 · Probe snapshot (preset 402)', grid: () => liveSnapshot as Grid }] : []),
+  ...(__WITH_FM3__ ? [{ id: 'fm3', label: 'FM3 · Preset 5 (decoded dump)', grid: () => fm3Preset5 as Grid }] : []),
   { id: 'empty', label: 'FM9 · Empty preset', grid: () => ({ model: 'fm9', name: 'Empty', rows: 6, cols: 14, cells: [] }) }
 ];
+
+/** The offline presets this build offers, in menu order: those VITE_PRESETS names, or all of them. */
+export const MOCK_PRESETS: MockPreset[] = __PRESETS__ ? __PRESETS__.flatMap((id) => ALL_PRESETS.filter((p) => p.id === id)) : ALL_PRESETS;

@@ -27,6 +27,17 @@ batch of writes the editor checks the preset number again, and it locks itself i
 from the front panel or anywhere else (it polls every 4 s). Writes go to the edit buffer only. The editor never
 stores presets or switches between them.
 
+### Hosted demo (GitHub Pages)
+
+`npm run build:pages --prefix app` builds an offline-only demo into `app/dist`. It has no live device: it opens
+on the first offline preset, and edits go to the in-browser mock device. Asset paths are relative, so the folder
+works from any subpath, such as `https://<user>.github.io/<repo>/`. `npm run dev:pages --prefix app` runs the same
+mode on :5181. `app/.env.pages` lists the presets the demo offers, in menu order. A dump-backed preset left off
+that list is not bundled at all, so a dump you'd rather not publish can stay out.
+
+`.github/workflows/pages.yml` tests, builds and deploys the demo on every push to `main`. To turn it on, push the
+repo to GitHub and set **Settings → Pages → Source** to **GitHub Actions**.
+
 `npm test --prefix app` runs the model tests: grid↔chain, layout, compile, diff, and device-rule round trips.
 Test fixtures come from `npm run fixtures --prefix app`, which decodes the `.syx` dumps that ship with ForgeFX's
 tests and snapshots the block catalog from a running ForgeFX.

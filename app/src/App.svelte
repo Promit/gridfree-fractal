@@ -18,8 +18,10 @@
   import GridMini from './lib/ui/GridMini.svelte';
   import OpLog from './lib/ui/OpLog.svelte';
 
+  /** The hosted demo: offline presets only, opening on the first. */
+  const OFFLINE = import.meta.env.VITE_OFFLINE === '1';
   const editor = new Editor();
-  let source = $state('live');
+  let source = $state(OFFLINE ? MOCK_PRESETS[0].id : 'live');
   let highlight = $state<number | null>(null);
   let stageW = $state(0);
   let stageH = $state(0);
@@ -30,14 +32,14 @@
   async function choose(id: string) {
     source = id;
     picker = null;
-    if (id === 'live') await editor.open(new ForgeFxDevice());
+    if (!OFFLINE && id === 'live') await editor.open(new ForgeFxDevice());
     else {
       const p = MOCK_PRESETS.find((m) => m.id === id)!;
       await editor.open(new MockDevice(p.label, p.grid()));
     }
   }
   onMount(() => {
-    void choose('live');
+    void choose(source);
   });
 
   const nameOf = (id: number) => editor.chain?.blocks.find((b) => b.id === id)?.name ?? `#${id}`;
@@ -272,10 +274,16 @@
   <header>
     <div class="brand">Chain<span>for Fractal gen-3</span></div>
     <select value={source} onchange={(e) => choose(e.currentTarget.value)}>
-      <option value="live">Live device (ForgeFX)</option>
-      <optgroup label="Offline (mock device)">
-        {#each MOCK_PRESETS as p}<option value={p.id}>{p.label}</option>{/each}
-      </optgroup>
+      {#if OFFLINE}
+        <optgroup label="Demo presets (simulated device)">
+          {#each MOCK_PRESETS as p}<option value={p.id}>{p.label}</option>{/each}
+        </optgroup>
+      {:else}
+        <option value="live">Live device (ForgeFX)</option>
+        <optgroup label="Offline (mock device)">
+          {#each MOCK_PRESETS as p}<option value={p.id}>{p.label}</option>{/each}
+        </optgroup>
+      {/if}
     </select>
     <div class="preset">
       {#if editor.preset}

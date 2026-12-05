@@ -7,6 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "dev:pages": "vite --mode pages --port 5181",
+    "build:pages": "vite build --mode pages",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run",
     "fixtures": "node scripts/make-fixtures.mjs"
