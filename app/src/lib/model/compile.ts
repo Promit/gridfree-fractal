@@ -4,15 +4,17 @@
 // Placement is stable: a block stays in its current cell unless an input now sits at or right of
 // it, so a small edit costs a few writes rather than a re-layout of the whole preset. When that
 // does not fit, spare columns are squeezed out to make room, moving as few blocks as it can; every
-// block keeps its row and its order. The preset is never re-arranged into some other shape: an edit
-// that still does not fit is refused.
+// block keeps its row and its order. An edit that asks for a row just off the grid (a block added or
+// dropped above the top row or below the bottom one) slides whole rows one row over to make room. The
+// preset is never re-arranged into some other shape: an edit that still does not fit is refused.
 import type { Chain, Edge, Grid, GridCell, GridPos } from './types';
 import { SHUNT_BASE } from './types';
 import { gridToChain, preds, reaches, topoOrder } from './chain';
 import type { Hint } from './ops';
 
 export type CompileResult =
-  | { ok: true; grid: Grid; moved: number[]; strategy: 'stable' | 'compact' }
+  /** `slid`: with strategy 'slide', which way the rows moved (+1 down, -1 up). */
+  | { ok: true; grid: Grid; moved: number[]; strategy: 'stable' | 'compact' | 'slide'; slid?: -1 | 1 }
   | { ok: false; error: string };
 
 export interface CompileOptions {
@@ -234,7 +236,62 @@ function lineHints(chain: Chain, hintOf: (id: number) => Hint | undefined, squee
   return new Map([...at].map(([id, s]) => [id, { row: s.row, col: col.get(id)!, dir: hintOf(id)?.dir }]));
 }
 
-export function compileGrid(chain: Chain, opts: CompileOptions): CompileResult {
+/**
+ * A new block added beside something (a hint with a `dir`) goes on that side: its hint moves outward
+ * past the blocks already in its column to the first free cell that way, and when that side is full up
+ * to the edge, to the row just off the grid, which `slideRows` makes room for.
+ */
+function sideHints(chain: Chain, opts: CompileOptions): Map<number, Hint> | undefined {
+  if (!opts.hints) return opts.hints;
+  const placed = new Set(chain.blocks.filter((b) => b.pos).map((b) => b.id));
+  const taken = new Set(chain.blocks.filter((b) => b.pos).map((b) => key(b.pos!.row, b.pos!.col)));
+  return new Map(
+    [...opts.hints].map(([id, h]) => {
+      if (placed.has(id) || !h.dir || h.row < 0 || h.row >= opts.rows) return [id, h];
+      const step = Math.sign(h.dir);
+      let row = h.row;
+      while (row >= 0 && row < opts.rows && taken.has(key(row, h.col))) row += step;
+      return [id, { ...h, row }];
+    })
+  );
+}
+
+/**
+ * Room for a row just off the grid: every row from the edge to the nearest row with no block (or shunt)
+ * on it slides one row toward it, whole, so every line keeps its shape and its order, and the off-grid
+ * row lands on the edge row. Null when nothing asks for a row off the grid.
+ */
+function slideRows(chain: Chain, opts: CompileOptions): CompileResult | null {
+  const { rows } = opts;
+  const placed = new Set(chain.blocks.filter((b) => b.pos).map((b) => b.id));
+  const asked = [...chain.blocks.filter((b) => b.pos).map((b) => b.pos!.row), ...[...(opts.hints ?? [])].filter(([id]) => !placed.has(id)).map(([, h]) => h.row)];
+  const up = asked.some((r) => r < 0);
+  const down = asked.some((r) => r >= rows);
+  if (!up && !down) return null;
+  if ((up && down) || asked.some((r) => r < -1 || r > rows)) return { ok: false, error: 'There is room for only one new row at a time, on one side' };
+  const used = new Set([
+    ...chain.blocks.filter((b) => b.pos).map((b) => b.pos!.row),
+    ...(opts.prev?.cells ?? []).filter((c) => c.isShunt).map((c) => c.row)
+  ]);
+  const order = [...Array(rows).keys()];
+  const free = (up ? order : order.reverse()).find((r) => !used.has(r));
+  if (free === undefined) return { ok: false, error: `No room for a new row: every row has something on it (grid is ${rows}×${opts.cols})` };
+  const by = up ? 1 : -1;
+  const slide = <T extends GridPos>(p: T): T => ((up ? p.row < free : p.row > free) ? { ...p, row: p.row + by } : p);
+  const blocks = chain.blocks.map((b) => (b.pos ? { ...b, pos: slide(b.pos) } : b));
+  const hints = new Map([...(opts.hints ?? [])].map(([id, h]) => [id, slide(h)]));
+  const res = compileGrid({ blocks, edges: chain.edges }, { ...opts, hints });
+  if (!res.ok) return res;
+  const now = new Map(res.grid.cells.filter((c) => !c.isShunt).map((c) => [c.effectId, c]));
+  const onGrid = (p: GridPos) => p.row >= 0 && p.row < rows;
+  const moved = chain.blocks.filter((b) => b.pos && onGrid(b.pos) && (now.get(b.id)?.row !== b.pos.row || now.get(b.id)?.col !== b.pos.col)).map((b) => b.id);
+  return { ...res, moved, strategy: 'slide', slid: by };
+}
+
+export function compileGrid(chain: Chain, input: CompileOptions): CompileResult {
+  const opts = { ...input, hints: sideHints(chain, input) };
+  const slid = slideRows(chain, opts);
+  if (slid) return slid;
   const { rows, cols } = opts;
   // the row a block goes on when nothing says where: the default line (row 3 on a 6-row grid, row 2 on a 4-row one)
   const defaultRow = rows === 6 ? 2 : 1;

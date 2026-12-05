@@ -11,6 +11,7 @@
   import { diffGrids } from './lib/model/diff';
   import { branchAtShunt, branchFromEdge, connectAll, insertAfter, insertAtShunt, insertBefore, insertOnEdge, parallelTo, removeBlock, removeEdge, replaceBlock, seedChain } from './lib/model/ops';
   import { needsPicker, type ChainAction } from './lib/ui/actions';
+  import { bigMove, listNames, type BigMove } from './lib/ui/bigMove';
   import type { ChainEdit } from './lib/model/ops';
   import { closeGaps, withGaps } from './lib/model/gaps';
   import { moveOptions, planMove, type MoveTarget } from './lib/model/move';
@@ -162,7 +163,6 @@
   });
 
   const nameOf = (id: number) => editor.chain?.blocks.find((b) => b.id === id)?.name ?? `#${id}`;
-  const listNames = (ns: string[]) => (ns.length < 2 ? ns.join('') : `${ns.slice(0, -1).join(', ')} and ${ns.at(-1)}`);
 
   function onaction(action: ChainAction, at: { x: number; y: number }) {
     const chain = editor.chain;
@@ -233,7 +233,12 @@
   }
 
   /** Every drop a block could be dragged to, against the grid as it is now. */
-  const optionsFor = (id: number) => (editor.chain && editor.grid ? moveOptions(editor.chain, editor.grid, id) : []);
+  // A drop that only fits by moving other blocks out of the way carries what it moves, for the yellow target.
+  const optionsFor = (id: number) => {
+    const grid = editor.grid;
+    if (!editor.chain || !grid) return [];
+    return moveOptions(editor.chain, grid, id).map((p) => (p.ok ? { ...p, big: bigMove(p, nameOf, diffGrids(grid, p.grid).length, vertical, p.block) } : p));
+  };
 
   /** A dropped block. Worked out again against the grid as it is now; one block moving is applied at once, more asks first. */
   function moveBlock(id: number, target: MoveTarget) {
@@ -272,18 +277,20 @@
       const apply = async () => {
         if ((await editor.apply(edit)) && follow) editor.select(b.effectId);
       };
-      // Adds normally push blocks along their row; one that only fits by sliding blocks left asks first.
+      // Adds normally push blocks along their row; one that only fits by moving other blocks out of the
+      // way (sliding them into spare columns, or rows over at the top or bottom of the grid) asks first.
       const grid = editor.grid;
       const res = grid && compileGrid(edit.chain, { rows: grid.rows, cols: grid.cols, model: grid.model, name: grid.name, prev: grid, hints: edit.hints });
-      if (!grid || !res || !res.ok || res.strategy !== 'compact' || res.moved.length <= 1) {
+      const writes = grid && res?.ok ? diffGrids(grid, res.grid).length : 0;
+      const big = res?.ok ? bigMove(res, nameOf, writes, vertical) : null;
+      if (!res?.ok || !big) {
         void apply();
         return;
       }
-      const writes = diffGrids(grid, res.grid).length;
       const time = editor.device?.kind === 'live' ? `, about ${Math.ceil(writes * 0.5)} s` : '';
       confirmBox = {
         title: `Move ${res.moved.length} blocks on the device?`,
-        detail: `${edit.label} only fits by sliding ${listNames(res.moved.map(nameOf))} into spare columns: ${writes} writes${time}. Rows and order are kept, and so are block settings.`,
+        detail: `${edit.label} only fits if it ${big.how}: ${writes} writes${time}. Each line keeps its blocks in order, and block settings are kept.`,
         yes: `Move ${res.moved.length} blocks`,
         run: () => void apply()
       };
@@ -337,18 +344,20 @@
 
   // Whether an add-a-block action fits on the grid at all, with every rearrangement the compiler
   // may try. Worked out when its button would show (on hover), and remembered until the grid changes.
+  // Null when it doesn't fit; `big` when it only fits by moving other blocks out of the way.
   const fitCache = $derived.by(() => {
     void editor.grid;
-    return new Map<string, boolean>();
+    void vertical; // the tips say which way things slide on screen
+    return new Map<string, { big: BigMove | null } | null>();
   });
-  function canAdd(a: ChainAction): boolean {
+  function canAdd(a: ChainAction): { big: BigMove | null } | null {
     const k = JSON.stringify(a);
-    let ok = fitCache.get(k);
-    if (ok === undefined) {
-      ok = trial(a)?.res.ok ?? false;
-      fitCache.set(k, ok);
-    }
-    return ok;
+    if (fitCache.has(k)) return fitCache.get(k)!;
+    const grid = editor.grid;
+    const res = trial(a)?.res;
+    const fit = grid && res?.ok ? { big: bigMove(res, nameOf, diffGrids(grid, res.grid).length, vertical) } : null;
+    fitCache.set(k, fit);
+    return fit;
   }
 
   /** Where a parallel lane lies on screen: above or below, or turned, left or right. */

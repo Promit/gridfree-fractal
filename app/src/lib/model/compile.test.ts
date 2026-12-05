@@ -44,8 +44,13 @@ function expectShapeKept(grid: Grid, edit: ChainEdit) {
   const after = chainOf(res.grid);
   expect(edgeSet(after), `${edit.label}: wiring`).toEqual(edgeSet(edit.chain));
   const old = new Set(before.blocks.map((b) => b.id));
-  for (const b of before.blocks) expect(after.blocks.find((x) => x.id === b.id)!.pos!.row, `${edit.label}: ${b.name} keeps its row`).toBe(b.pos!.row);
-  expect(rowOrder(after, old), `${edit.label}: order on each row`).toEqual(rowOrder(before, old));
+  // a block keeps its row, unless rows slid over to make room for one off the grid: then a whole line
+  // moves one row, together, and the lines keep their order
+  const rowNow = (id: number) => after.blocks.find((x) => x.id === id)!.pos!.row;
+  for (const b of before.blocks) expect(rowNow(b.id) - b.pos!.row, `${edit.label}: ${b.name} keeps its row`).toBe(res.strategy === 'slide' && rowNow(b.id) !== b.pos!.row ? res.slid : 0);
+  for (const b of before.blocks) for (const c of before.blocks) if (b.pos!.row === c.pos!.row) expect(rowNow(b.id), `${edit.label}: ${b.name} and ${c.name} stay in line`).toBe(rowNow(c.id));
+  const lines = (c: Chain) => rowOrder(c, old).map(([, ids]) => ids);
+  expect(lines(after), `${edit.label}: order on each row`).toEqual(lines(before));
   const written = applyOps(grid, diffGrids(grid, res.grid), nameOf);
   expect(gridSignature(written)).toBe(gridSignature(res.grid));
   return res;
@@ -173,5 +178,95 @@ describe('compile keeps the preset’s shape', () => {
     const res = compile(grid, insertOnEdge(chainOf(grid), { from: 46, to: 90 }, info('Reverb 2')));
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.error).toMatch(/room/i);
+  });
+});
+
+describe('compile: room beside the top and bottom rows', () => {
+  const cell = (name: string, row: number, col: number, fromRows: number[] = []) => ({ row, col, effectId: info(name).effectId, name, isShunt: false, fromRows });
+  /** Input → Amp → Output along one row of a 6×14 grid, plus any other cells. */
+  const lineOn = (row: number, ...more: ReturnType<typeof cell>[]): Grid => ({
+    model: 'fm9',
+    name: 't',
+    rows: 6,
+    cols: 14,
+    cells: [cell('Input 1', row, 0), cell('Amp 1', row, 1, [row]), cell('Output 1', row, 2, [row]), ...more]
+  });
+  const AMP = info('Amp 1').effectId;
+  const at = (g: Grid, name: string) => {
+    const c = g.cells.find((x) => x.name === name)!;
+    return [c.row, c.col];
+  };
+
+  it('adds above a block on the top row by sliding that row down one', () => {
+    const grid = lineOn(0);
+    const res = expectShapeKept(grid, parallelTo(chainOf(grid), AMP, info('Drive 1'), -1));
+    expect(res.ok && res.strategy).toBe('slide');
+    if (!res.ok) return;
+    expect(res.slid).toBe(1);
+    expect(at(res.grid, 'Drive 1')).toEqual([0, 1]);
+    expect(['Input 1', 'Amp 1', 'Output 1'].map((n) => at(res.grid, n))).toEqual([[1, 0], [1, 1], [1, 2]]);
+    expect(res.moved.map(nameOf).sort()).toEqual(['Amp 1', 'Input 1', 'Output 1']);
+  });
+
+  it('adds below a block on the bottom row by sliding that row up one, and branches the same way', () => {
+    const grid = lineOn(5);
+    const add = expectShapeKept(grid, parallelTo(chainOf(grid), AMP, info('Drive 1'), 1));
+    expect(add.ok && add.strategy).toBe('slide');
+    if (add.ok) expect([at(add.grid, 'Drive 1'), at(add.grid, 'Amp 1')]).toEqual([[5, 1], [4, 1]]);
+    const c = chainOf(grid);
+    const branch = expectShapeKept(grid, branchFromEdge(c, c.edges.find((e) => e.to === AMP)!, info('Drive 1'), 1));
+    expect(branch.ok && branch.strategy).toBe('slide');
+    if (branch.ok) expect(at(branch.grid, 'Drive 1')[0]).toBe(5);
+  });
+
+  it('slides only the rows between the edge and the nearest free row', () => {
+    // a second line on row 3: rows 1 and 2 are free, so only row 0 slides
+    const grid = lineOn(0, cell('Input 2', 2, 0), cell('Delay 1', 2, 1, [2]), cell('Output 2', 2, 2, [2]));
+    const res = expectShapeKept(grid, parallelTo(chainOf(grid), AMP, info('Drive 1'), -1));
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.moved.map(nameOf).sort()).toEqual(['Amp 1', 'Input 1', 'Output 1']);
+    expect(at(res.grid, 'Delay 1')).toEqual([2, 1]);
+  });
+
+  it('goes past a stack of blocks that reaches the edge, on the side asked for', () => {
+    // Drive above the Amp on row 1, the Amp on row 2: "above the Amp" lands above the Drive, on a new top row
+    const grid = lineOn(1, cell('Drive 1', 0, 1, [1]));
+    grid.cells.find((c) => c.name === 'Output 1')!.fromRows = [0, 1];
+    const res = expectShapeKept(grid, parallelTo(chainOf(grid), AMP, info('Cab 1'), -1));
+    expect(res.ok && res.strategy).toBe('slide');
+    if (res.ok) expect([at(res.grid, 'Cab 1'), at(res.grid, 'Drive 1'), at(res.grid, 'Amp 1')]).toEqual([[0, 1], [1, 1], [2, 1]]);
+  });
+
+  it('refuses when every row has a block on it', () => {
+    const grid: Grid = { ...lineOn(0), rows: 4, cols: 12 };
+    grid.cells.push(cell('Drive 1', 1, 1, [0]), cell('Cab 1', 2, 1, [0]), cell('Delay 1', 3, 1, [0]));
+    grid.cells.find((c) => c.name === 'Output 1')!.fromRows = [0, 1, 2, 3];
+    const res = compile(grid, parallelTo(chainOf(grid), AMP, info('Reverb 1'), -1));
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toMatch(/room for a new row/);
+  });
+
+  it('an add above or below a block, or a branch beside a connection, always lands on that side', () => {
+    const grids: Grid[] = MOCK_PRESETS.filter((p) => p.id !== 'empty').map((p) => p.grid());
+    for (let s = 1; s <= 40; s++) grids.push(s % 3 === 0 ? randomGrid(mulberry32(s), 4, 12) : randomGrid(mulberry32(s), 6, 14));
+    let landed = 0;
+    for (const g of grids) {
+      const chain = chainOf(g);
+      const used = new Set(chain.blocks.map((b) => b.id));
+      const x = catalog.find((b) => !used.has(b.effectId) && b.family !== 'input' && b.family !== 'output')!;
+      const tries = [
+        ...chain.blocks.flatMap((b) => ([-1, 1] as const).map((dir) => ({ edit: parallelTo(chain, b.id, x, dir), beside: b.id, dir }))),
+        ...chain.edges.flatMap((e) => ([-1, 1] as const).map((dir) => ({ edit: branchFromEdge(chain, e, x, dir), beside: e.from, dir })))
+      ];
+      for (const { edit, beside, dir } of tries) {
+        const res = compile(g, edit);
+        if (!res.ok) continue;
+        const row = (id: number) => res.grid.cells.find((c) => !c.isShunt && c.effectId === id)!.row;
+        expect(Math.sign(row(x.effectId) - row(beside)), `${edit.label} beside ${nameOf(beside)} on ${g.name}`).toBe(dir);
+        landed++;
+      }
+    }
+    expect(landed).toBeGreaterThan(500);
   });
 });

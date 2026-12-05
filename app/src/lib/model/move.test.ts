@@ -56,7 +56,7 @@ function expectLegalGrid(g: Grid, blocks: number[]) {
 }
 
 /** The chain a drop should produce, worked out from what the drop means rather than from the grid. */
-function expectedChain(chain: Chain, id: number, t: MoveTarget): { edges: string[]; at?: [number, { row: number; col: number }][] } {
+function expectedChain(chain: Chain, id: number, t: MoveTarget, rows: number): { edges: string[]; at?: [number, { row: number; col: number }][] } {
   const x = chain.blocks.find((b) => b.id === id)!;
   const posOf = (n: number) => chain.blocks.find((b) => b.id === n)!.pos!;
   if (t.kind === 'insert' || t.kind === 'before' || t.kind === 'after') {
@@ -76,7 +76,8 @@ function expectedChain(chain: Chain, id: number, t: MoveTarget): { edges: string
     };
   }
   const keep = chain.edges.filter((e) => !(e.to === id && posOf(e.from).col >= t.pos.col) && !(e.from === id && posOf(e.to).col <= t.pos.col));
-  return { edges: edgeSet(keep), at: [[id, t.pos]] };
+  // just off the grid, rows slide over and the block lands on the edge row
+  return { edges: edgeSet(keep), at: [[id, { row: Math.min(rows - 1, Math.max(0, t.pos.row)), col: t.pos.col }]] };
 }
 
 /** Everything a successful drop has to get right. */
@@ -87,13 +88,20 @@ function expectGoodPlan(chain: Chain, grid: Grid, plan: MovePlan & { ok: true })
   expectLegalGrid(plan.grid, blocks);
 
   const after = chainOf(plan.grid);
-  const want = expectedChain(chain, id, t);
+  const want = expectedChain(chain, id, t, grid.rows);
   expect(edgeSet(after.edges), `${plan.label}: the chain on the grid`).toEqual(want.edges);
   for (const [n, p] of want.at ?? []) expect(cellOf(plan.grid, n), `${plan.label}: where ${nameOf(n)} lands`).toEqual(p);
 
   // only the blocks the drop is about move, except a splice, which may have to make room
   const moved = [...plan.moved].sort((a, b) => a - b);
-  if (t.kind === 'cell') expect(moved).toEqual([id]);
+  if (t.kind === 'cell' && plan.strategy !== 'slide') expect(moved).toEqual([id]);
+  if (plan.strategy === 'slide') {
+    // the others that moved slid one row, whole lines at a time, keeping their columns
+    const was = (n: number) => chain.blocks.find((b) => b.id === n)!.pos!;
+    for (const n of moved.filter((m) => m !== id)) expect(cellOf(plan.grid, n), `${nameOf(n)} slides a row`).toEqual({ row: was(n).row + plan.slid!, col: was(n).col });
+    for (const n of moved.filter((m) => m !== id))
+      for (const b of chain.blocks) if (b.id !== id && b.pos!.row === was(n).row) expect(moved, `${nameOf(b.id)} slides with ${nameOf(n)}`).toContain(b.id);
+  }
   if (t.kind === 'swap') expect(moved).toEqual([id, t.block].sort((a, b) => a - b));
   if (t.kind === 'cell') {
     expect(edgeSet(plan.dropped)).toEqual(edgeSet(chain.edges.filter((e) => !want.edges.includes(`${e.from}>${e.to}`))));
@@ -353,8 +361,28 @@ describe('move: plain grid moves', () => {
     const grid = preset('gift');
     const chain = chainOf(grid);
     expect(planMove(chain, grid, DRV, { kind: 'cell', pos: { row: 1, col: 5 } }).ok).toBe(false); // the Amp
-    expect(planMove(chain, grid, DRV, { kind: 'cell', pos: { row: -1, col: 3 } }).ok).toBe(false);
+    expect(planMove(chain, grid, DRV, { kind: 'cell', pos: { row: -2, col: 3 } }).ok).toBe(false);
+    expect(planMove(chain, grid, DRV, { kind: 'cell', pos: { row: 7, col: 3 } }).ok).toBe(false);
     expect(planMove(chain, grid, DRV, { kind: 'cell', pos: { row: 0, col: 14 } }).ok).toBe(false);
+  });
+
+  it('drops above a block on the top row by sliding that row down one, and says so', () => {
+    // Input → Amp → Drive → Output on row 1; Drive dragged to just above the Amp
+    const c = (effectId: number, col: number, fromRows: number[] = []) => ({ row: 0, col, effectId, name: nameOf(effectId), isShunt: false, fromRows });
+    const grid: Grid = { model: 'fm9', name: 't', rows: 6, cols: 14, cells: [c(IN, 0), c(AMP1, 1, [0]), c(DRV, 2, [0]), c(OUT, 3, [0])] };
+    const chain = chainOf(grid);
+    const t = moveTargets(chain, grid, DRV).find((x) => x.kind === 'cell' && x.pos.row === -1 && x.pos.col === 1);
+    expect(t).toBeDefined();
+    // never above or below itself off the grid: that would only move everything else
+    expect(moveTargets(chain, grid, DRV).some((x) => x.kind === 'cell' && x.pos.row === -1 && x.pos.col === 2)).toBe(false);
+    const plan = planMove(chain, grid, DRV, t!);
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+    expectGoodPlan(chain, grid, plan);
+    expect([plan.strategy, plan.slid]).toEqual(['slide', 1]);
+    expect(cellOf(plan.grid, DRV)).toEqual({ row: 0, col: 1 });
+    expect([IN, AMP1, OUT].map((n) => cellOf(plan.grid, n).row)).toEqual([1, 1, 1]);
+    expect(plan.label).toMatch(/new top row/);
   });
 
   it('refuses to drop a block back on its own cell', () => {

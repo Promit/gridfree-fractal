@@ -9,6 +9,8 @@
   --wire-lit: #aab4c3;
   --accent: #5cc8ff;
   --danger: #ff6b6b;
+  /* an add or drop that only fits by moving other blocks out of the way */
+  --warn: #f2c14e;
   --ok: #56c271;
   color-scheme: dark;
   font-family: system-ui, 'Segoe UI', sans-serif;

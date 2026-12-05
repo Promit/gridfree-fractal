@@ -5,6 +5,7 @@
   import { familyColor } from './families';
   import { realEdge, type Gap } from '../model/gaps';
   import type { MovePlan, MoveTarget } from '../model/move';
+  import type { BigMove } from './bigMove';
 
   interface Props {
     layout: Layout;
@@ -16,16 +17,18 @@
     ghost?: number | null;
     /** Shunts in the chain (grid columns that only carry a wire), drawn as dashed tiles. */
     gaps?: Map<number, Gap>;
-    /** Whether an add-a-block action fits on the device grid; its button is hidden when not. */
-    canAdd?: (a: ChainAction) => boolean;
+    /** Whether an add-a-block action fits on the device grid (null: no, and its button is hidden), and
+     *  whether only by moving other blocks out of the way (`big`: its button is yellow, with a tip). */
+    canAdd?: (a: ChainAction) => { big: BigMove | null } | null;
     /** Room available; the view zooms out (to 72%) to fit it before it scrolls. */
     fit?: { width: number; height: number };
     /** How far zoomed in, relative to that fitted size: 1 is all the way out. */
     zoom?: number;
     /** Out: the fitted size's scale (zoom 1), so the zoom can be shown and capped in real terms. */
     fitScale?: number;
-    /** Where a block can be dragged to, worked out when a drag starts. No dragging without it. */
-    moveOptions?: (block: number) => MovePlan[];
+    /** Where a block can be dragged to, worked out when a drag starts. No dragging without it. A drop
+     *  with `big` only fits by moving other blocks out of the way: its target is yellow, with a tip. */
+    moveOptions?: (block: number) => (MovePlan & { big?: BigMove | null })[];
     /** The selected block, drawn outlined. A click on a block selects it (no unlock needed), Esc clears it. */
     selected?: number | null;
     onselect?: (block: number | null) => void;
@@ -36,7 +39,7 @@
      *  full-size buttons, and a connection's when it is tapped. */
     touch?: boolean;
   }
-  let { layout, chain, catalog, canEdit, highlight = $bindable(null), ghost = null, gaps = new Map(), canAdd = () => true, fit, zoom = 1, fitScale = $bindable(1), moveOptions, selected = null, onselect, onaction, vertical = false, touch = false }: Props = $props();
+  let { layout, chain, catalog, canEdit, highlight = $bindable(null), ghost = null, gaps = new Map(), canAdd = () => ({ big: null }), fit, zoom = 1, fitScale = $bindable(1), moveOptions, selected = null, onselect, onaction, vertical = false, touch = false }: Props = $props();
 
   // The layout is in flow steps (x, along the chain) and lanes (y, across it). Drawn sideways, flow runs
   // left to right and lanes top to bottom; drawn turned, flow runs top to bottom and lanes left to right.
@@ -240,7 +243,7 @@
   // beside a free end (splice it before/after), a bar above or below a block (move to that free
   // cell), a shunt (move into it), or another block (swap the two). Drops that can't be done
   // are not shown. The target under the pointer says what it will do.
-  type Okay = MovePlan & { ok: true };
+  type Okay = MovePlan & { ok: true; big?: BigMove | null };
   let press: { id: number; pointer: number; x: number; y: number; at: { x: number; y: number }; canMove: boolean } | null = null;
   let move = $state<{ id: number; x: number; y: number; dx: number; dy: number; options: Okay[]; hover: number | null } | null>(null);
   const toCanvas = (ev: PointerEvent) => {
@@ -312,7 +315,7 @@
   const BAR = 14; // thickness of a bar target
   const GAP = 3; // between a bar and the tile it hugs
   const DOT = 30;
-  type TargetBox = { i: number; left: number; top: number; w: number; h: number; shape: 'dot' | 'bar' | 'slot' | 'swap' };
+  type TargetBox = { i: number; left: number; top: number; w: number; h: number; shape: 'dot' | 'bar' | 'slot' | 'swap'; big?: boolean };
   function boxFor(t: MoveTarget, i: number): TargetBox | null {
     const tile = (id: number) => {
       const n = layout.nodes.get(id);
@@ -356,7 +359,7 @@
   }
   // A finger's tools: labelled, full-size buttons in a bar under the selected block (or the tapped shunt),
   // above it when there's no room below. The bar keeps its size whatever the zoom.
-  type Tool = { label: string; action: ChainAction; danger?: boolean };
+  type Tool = { label: string; action: ChainAction; danger?: boolean; big?: BigMove | null };
   const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
   const touchTools = $derived.by(() => {
     if (!touch || !canEdit || drag || move) return null;
@@ -376,10 +379,14 @@
       const above: ChainAction = { kind: 'parallel', block: id, dir: -1 };
       const below: ChainAction = { kind: 'parallel', block: id, dir: 1 };
       const items: Tool[] = [{ label: '⇄ Change', action: { kind: 'replace', block: id } }];
-      if (!hasIn(id) && canAdd(before)) items.push({ label: '+ Before', action: before });
-      if (!hasOut(id) && canAdd(after)) items.push({ label: '+ After', action: after });
-      if (canAdd(above)) items.push({ label: `+ ${cap(sideWord(-1))}`, action: above });
-      if (canAdd(below)) items.push({ label: `+ ${cap(sideWord(1))}`, action: below });
+      const add = (label: string, action: ChainAction) => {
+        const f = canAdd(action);
+        if (f) items.push({ label, action, big: f.big });
+      };
+      if (!hasIn(id)) add('+ Before', before);
+      if (!hasOut(id)) add('+ After', after);
+      add(`+ ${cap(sideWord(-1))}`, above);
+      add(`+ ${cap(sideWord(1))}`, below);
       items.push({ label: '× Remove', action: { kind: 'remove', block: id }, danger: true });
       return place(cy(n) - BH / 2, cy(n) + BH / 2, cx(n), `${nameOf(id)}: tools`, items);
     }
@@ -390,9 +397,13 @@
         const fill: ChainAction = { kind: 'shunt', froms: g.froms, to: g.to, dir: 0, at: g.pos };
         const up: ChainAction = { kind: 'shunt', froms: g.froms, to: g.to, dir: -1, at: { row: g.pos.row - 1, col: g.pos.col } };
         const down: ChainAction = { kind: 'shunt', froms: g.froms, to: g.to, dir: 1, at: { row: g.pos.row + 1, col: g.pos.col } };
-        if (canAdd(fill)) items.push({ label: sg.slots.length > 1 ? `+ Insert, row ${g.pos.row + 1}` : '+ Insert', action: fill });
-        if (k === 0 && canAdd(up)) items.push({ label: `+ Branch ${sideWord(-1)}`, action: up });
-        if (k === sg.slots.length - 1 && canAdd(down)) items.push({ label: `+ Branch ${sideWord(1)}`, action: down });
+        const add = (label: string, action: ChainAction) => {
+          const f = canAdd(action);
+          if (f) items.push({ label, action, big: f.big });
+        };
+        add(sg.slots.length > 1 ? `+ Insert, row ${g.pos.row + 1}` : '+ Insert', fill);
+        if (k === 0) add(`+ Branch ${sideWord(-1)}`, up);
+        if (k === sg.slots.length - 1) add(`+ Branch ${sideWord(1)}`, down);
       });
       items.push({ label: '× Close up', action: { kind: 'closeGap', gaps: sg.slots.map((g) => g.id) }, danger: true });
       const a0 = at(sg.x, sg.y0);
@@ -402,7 +413,16 @@
     return null;
   });
 
-  const targets = $derived(move ? move.options.map((p, i) => boxFor(p.target, i)).filter((b): b is TargetBox => b !== null) : []);
+  const targets = $derived(
+    move
+      ? move.options
+          .map((p, i): TargetBox | null => {
+            const b = boxFor(p.target, i);
+            return b && { ...b, big: !!p.big };
+          })
+          .filter((b): b is TargetBox => b !== null)
+      : []
+  );
   const hovered = $derived(move && move.hover !== null ? move.options[move.hover] : null);
 </script>
 
@@ -504,17 +524,21 @@
           {@const below: ChainAction = { kind: 'parallel', block: n.id, dir: 1 }}
           {@const before: ChainAction = { kind: 'before', block: n.id }}
           {@const after: ChainAction = { kind: 'after', block: n.id }}
-          {#if canAdd(above)}
-            <button class="b add above" title="Add a block in parallel, {sideWord(-1)}" onclick={(ev) => act(above, ev)}>+</button>
+          {@const fAbove = canAdd(above)}
+          {@const fBelow = canAdd(below)}
+          {@const fBefore = hasIn(n.id) ? null : canAdd(before)}
+          {@const fAfter = hasOut(n.id) ? null : canAdd(after)}
+          {#if fAbove}
+            <button class="b add above" class:big={fAbove.big} title={fAbove.big?.tip ?? `Add a block in parallel, ${sideWord(-1)}`} onclick={(ev) => act(above, ev)}>+</button>
           {/if}
-          {#if canAdd(below)}
-            <button class="b add below" title="Add a block in parallel, {sideWord(1)}" onclick={(ev) => act(below, ev)}>+</button>
+          {#if fBelow}
+            <button class="b add below" class:big={fBelow.big} title={fBelow.big?.tip ?? `Add a block in parallel, ${sideWord(1)}`} onclick={(ev) => act(below, ev)}>+</button>
           {/if}
-          {#if !hasIn(n.id) && canAdd(before)}
-            <button class="b add before" title="Insert a block before" onclick={(ev) => act(before, ev)}>+</button>
+          {#if fBefore}
+            <button class="b add before" class:big={fBefore.big} title={fBefore.big?.tip ?? 'Insert a block before'} onclick={(ev) => act(before, ev)}>+</button>
           {/if}
-          {#if !hasOut(n.id) && canAdd(after)}
-            <button class="b add after" title="Insert a block after" onclick={(ev) => act(after, ev)}>+</button>
+          {#if fAfter}
+            <button class="b add after" class:big={fAfter.big} title={fAfter.big?.tip ?? 'Insert a block after'} onclick={(ev) => act(after, ev)}>+</button>
           {/if}
           <button class="b change" title="Change to another block, in the same cell with the same connections" onclick={(ev) => act({ kind: 'replace', block: n.id }, ev)}>⇄</button>
           <button class="b remove" title="Remove block" onclick={(ev) => act({ kind: 'remove', block: n.id }, ev)}>×</button>
@@ -574,14 +598,17 @@
           {@const up: ChainAction = { kind: 'shunt', froms: g.froms, to: g.to, dir: -1, at: { row: g.pos.row - 1, col: g.pos.col } }}
           {@const down: ChainAction = { kind: 'shunt', froms: g.froms, to: g.to, dir: 1, at: { row: g.pos.row + 1, col: g.pos.col } }}
           {@const o = at(sg.x, layout.nodes.get(g.id)?.y ?? sg.y0)}
-          {#if canAdd(fill)}
-            <button class="b add fill" style:left="{o[0] - a0[0] + BW / 2 - 14}px" style:top="{o[1] - a0[1] + BH / 2 - 14}px" title="Insert a block in this shunt" onclick={(ev) => act(fill, ev)}>+</button>
+          {@const fFill = canAdd(fill)}
+          {@const fUp = k === 0 ? canAdd(up) : null}
+          {@const fDown = k === sg.slots.length - 1 ? canAdd(down) : null}
+          {#if fFill}
+            <button class="b add fill" class:big={fFill.big} style:left="{o[0] - a0[0] + BW / 2 - 14}px" style:top="{o[1] - a0[1] + BH / 2 - 14}px" title={fFill.big?.tip ?? 'Insert a block in this shunt'} onclick={(ev) => act(fill, ev)}>+</button>
           {/if}
-          {#if k === 0 && canAdd(up)}
-            <button class="b add above" title="Add a parallel branch {sideWord(-1)}" onclick={(ev) => act(up, ev)}>+</button>
+          {#if fUp}
+            <button class="b add above" class:big={fUp.big} title={fUp.big?.tip ?? `Add a parallel branch ${sideWord(-1)}`} onclick={(ev) => act(up, ev)}>+</button>
           {/if}
-          {#if k === sg.slots.length - 1 && canAdd(down)}
-            <button class="b add below" title="Add a parallel branch {sideWord(1)}" onclick={(ev) => act(down, ev)}>+</button>
+          {#if fDown}
+            <button class="b add below" class:big={fDown.big} title={fDown.big?.tip ?? `Add a parallel branch ${sideWord(1)}`} onclick={(ev) => act(down, ev)}>+</button>
           {/if}
         {/each}
         <button
@@ -599,6 +626,9 @@
     {@const up: ChainAction = { kind: 'branch', edge, dir: -1 }}
     {@const ins: ChainAction = { kind: 'insert', edge }}
     {@const down: ChainAction = { kind: 'branch', edge, dir: 1 }}
+    {@const fUp = canAdd(up)}
+    {@const fIns = canAdd(ins)}
+    {@const fDown = canAdd(down)}
     {@const p = at(...e.mid)}
     <!-- for a finger, full size whatever the zoom -->
     {@const z = touch ? 1 / scale : 1}
@@ -611,9 +641,9 @@
       onmouseenter={() => !touch && enterEdge(hoverEdge!)}
       onmouseleave={() => !touch && leaveEdge()}
     >
-      {#if canAdd(up)}<button class="h" title="Add a parallel branch {sideWord(-1)}" aria-label="Add a parallel branch {sideWord(-1)}" onclick={(ev) => act(up, ev)}>{vertical ? '←' : '↑'}</button>{/if}
-      {#if canAdd(ins)}<button class="h insert" title="Insert a block here" aria-label="Insert a block here" onclick={(ev) => act(ins, ev)}>+</button>{/if}
-      {#if canAdd(down)}<button class="h" title="Add a parallel branch {sideWord(1)}" aria-label="Add a parallel branch {sideWord(1)}" onclick={(ev) => act(down, ev)}>{vertical ? '→' : '↓'}</button>{/if}
+      {#if fUp}<button class="h" class:big={fUp.big} title={fUp.big?.tip ?? `Add a parallel branch ${sideWord(-1)}`} aria-label="Add a parallel branch {sideWord(-1)}" onclick={(ev) => act(up, ev)}>{vertical ? '←' : '↑'}</button>{/if}
+      {#if fIns}<button class="h insert" class:big={fIns.big} title={fIns.big?.tip ?? 'Insert a block here'} aria-label="Insert a block here" onclick={(ev) => act(ins, ev)}>+</button>{/if}
+      {#if fDown}<button class="h" class:big={fDown.big} title={fDown.big?.tip ?? `Add a parallel branch ${sideWord(1)}`} aria-label="Add a parallel branch {sideWord(1)}" onclick={(ev) => act(down, ev)}>{vertical ? '→' : '↓'}</button>{/if}
       <button class="h cut" title="Remove this connection" aria-label="Remove this connection" onclick={(ev) => act({ kind: 'disconnect', edge }, ev)}>×</button>
     </div>
   {/if}
@@ -630,7 +660,9 @@
       style:top="{touchTools.y * scale}px"
     >
       {#each touchTools.items as t (t.label)}
-        <button class:danger={t.danger} onclick={(ev) => act(t.action, ev)}>{t.label}</button>
+        <button class:danger={t.danger} class:big={t.big} title={t.big?.tip} onclick={(ev) => act(t.action, ev)}>
+          {t.label}{#if t.big}<small>{t.big.short}</small>{/if}
+        </button>
       {/each}
     </div>
   {/if}
@@ -640,6 +672,7 @@
       <div
         class="target {t.shape}"
         class:on={move.hover === t.i}
+        class:big={t.big}
         data-target={t.i}
         style:left="{t.left}px"
         style:top="{t.top}px"
@@ -664,11 +697,15 @@
     {/if}
     {#if hovered}
       <!-- text at its normal size whatever the zoom, by the pointer (above a finger, which would cover it) -->
-      <div class="drop-label" class:above={touch} style:zoom={1 / scale} style:left="{(move.x + 18) * scale}px" style:top="{(move.y + (touch ? -30 : 22)) * scale}px">
+      <div class="drop-label" class:above={touch} class:big={hovered.big} style:zoom={1 / scale} style:left="{(move.x + 18) * scale}px" style:top="{(move.y + (touch ? -30 : 22)) * scale}px">
         <div>{hovered.label}</div>
-        <div class="dim">
-          {hovered.moved.length > 1 ? `${hovered.moved.length} blocks move: you'll be asked first` : 'only this block moves'}
-        </div>
+        {#if hovered.big}
+          <div class="tip">{hovered.big.tip}. You'll be asked first.</div>
+        {:else}
+          <div class="dim">
+            {hovered.moved.length > 1 ? `${hovered.moved.length} blocks move: you'll be asked first` : 'only this block moves'}
+          </div>
+        {/if}
       </div>
     {/if}
   {/if}
@@ -1023,6 +1060,11 @@
     color: var(--accent);
     background: var(--bg);
   }
+  .touchbar button small {
+    display: block;
+    font-size: 10px;
+    opacity: 0.85;
+  }
   .touchbar button.danger {
     border-color: var(--danger);
     color: var(--danger);
@@ -1133,6 +1175,14 @@
   }
   .drop-label.above {
     transform: translateY(-100%);
+  }
+  /* a big move: yellow wherever it would be the accent */
+  .big {
+    --accent: var(--warn);
+  }
+  .drop-label .tip {
+    color: var(--warn);
+    font-size: 11px;
   }
   .drop-label .dim {
     color: var(--muted);

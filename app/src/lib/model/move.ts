@@ -2,7 +2,8 @@
 //  splice: a connection, or before/after a free end of the chain. The block leaves its spot, its old
 //          neighbours are joined up the way removing it would, and it is wired in at the new spot.
 //  cell:   an empty slot, or the free cell above/below a block. A plain grid move: the block keeps
-//          every connection that still runs left to right from the new cell, and the others go.
+//          every connection that still runs left to right from the new cell, and the others go. Above
+//          the top row or below the bottom one, whole rows slide over to make room (see compile).
 //  swap:   another block. The two trade cells and the cabling stays where it is, so the chain keeps
 //          its shape with the two blocks exchanged.
 import type { BlockInfo, Chain, Edge, Grid, GridPos } from './types';
@@ -20,7 +21,7 @@ export type MoveTarget =
   | { kind: 'cell'; pos: GridPos; beside?: { block: number; dir: -1 | 1 }; slot?: number };
 
 export type MovePlan =
-  | { ok: true; block: number; target: MoveTarget; grid: Grid; moved: number[]; dropped: Edge[]; label: string }
+  | { ok: true; block: number; target: MoveTarget; grid: Grid; moved: number[]; dropped: Edge[]; label: string; strategy: 'stable' | 'compact' | 'slide'; slid?: -1 | 1 }
   | { ok: false; block: number; target: MoveTarget; error: string };
 
 const key = (p: GridPos) => `${p.row},${p.col}`;
@@ -58,12 +59,14 @@ export function moveTargets(chain: Chain, grid: Grid, id: number): MoveTarget[] 
   }
   if (!here) return out;
 
-  // free cells right above and below each block (the dragged one too: that nudges it a row)
+  // free cells right above and below each block (the dragged one too: that nudges it a row), and just
+  // off the grid beside a block on the top or bottom row, where rows slide over to make room
+  const offGrid = (p: GridPos) => p.row < 0 || p.row >= grid.rows;
   for (const b of chain.blocks) {
     if (!b.pos) continue;
     for (const dir of [-1, 1] as const) {
       const p = { row: b.pos.row + dir, col: b.pos.col };
-      if (p.row < 0 || p.row >= grid.rows || occupied.has(key(p))) continue;
+      if (occupied.has(key(p)) || p.row < -1 || p.row > grid.rows || (offGrid(p) && b.id === id)) continue;
       out.push({ kind: 'cell', pos: p, beside: { block: b.id, dir } });
     }
   }
@@ -76,7 +79,7 @@ export function moveTargets(chain: Chain, grid: Grid, id: number): MoveTarget[] 
     for (const dir of [-1, 1] as const)
       for (const c of cellsOf(g)) {
         const p = { row: c.row + dir, col: c.col };
-        if (p.row < 0 || p.row >= grid.rows || occupied.has(key(p)) || inSlot.has(key(p))) continue;
+        if (p.row < -1 || p.row > grid.rows || occupied.has(key(p)) || inSlot.has(key(p))) continue;
         out.push({ kind: 'cell', pos: p, beside: { block: g.id, dir } });
       }
   }
@@ -98,13 +101,16 @@ export function planMove(chain: Chain, grid: Grid, id: number, target: MoveTarge
   // everything else where it is, the drop is refused rather than rearranging the preset
   const finish = (res: ReturnType<typeof compileGrid>, label: string, dropped: Edge[], mustLand: [number, GridPos][] = []): MovePlan => {
     if (!res.ok) return fail(res.error);
-    if (mustLand.length && res.strategy !== 'stable') return fail(`No room to route the connections with ${mustLand.map(([n, p]) => `${name(n)} at r${p.row + 1}c${p.col + 1}`).join(' and ')}`);
+    if (mustLand.length && res.strategy === 'compact') return fail(`No room to route the connections with ${mustLand.map(([n, p]) => `${name(n)} at r${p.row + 1}c${p.col + 1}`).join(' and ')}`);
+    // (off the grid, the rows slide first: the block lands on the edge row)
+    const lands = (p: GridPos) => (res.strategy === 'slide' && (p.row < 0 || p.row >= grid.rows) ? { row: p.row + res.slid!, col: p.col } : p);
     for (const [n, p] of mustLand) {
       const c = at(res.grid, n);
-      if (!c || c.row !== p.row || c.col !== p.col) return fail(`No room to route the connections with ${name(n)} at r${p.row + 1}c${p.col + 1}`);
+      const q = lands(p);
+      if (!c || c.row !== q.row || c.col !== q.col) return fail(`No room to route the connections with ${name(n)} at r${q.row + 1}c${q.col + 1}`);
     }
     if (gridSignature(res.grid) === gridSignature(grid)) return fail('Nothing would change');
-    return { ok: true, block: id, target, grid: res.grid, moved: movedBlocks(chain, res.grid), dropped, label };
+    return { ok: true, block: id, target, grid: res.grid, moved: movedBlocks(chain, res.grid), dropped, label, strategy: res.strategy, slid: res.slid };
   };
 
   try {
@@ -144,13 +150,14 @@ export function planMove(chain: Chain, grid: Grid, id: number, target: MoveTarge
 
     // a plain grid move into a free cell
     const p = target.pos;
-    if (p.row < 0 || p.row >= grid.rows || p.col < 0 || p.col >= grid.cols) return fail('That cell is off the grid');
+    if (p.row < -1 || p.row > grid.rows || p.col < 0 || p.col >= grid.cols) return fail('That cell is off the grid');
     if ([...pos.entries()].some(([n, q]) => n !== id && key(q) === key(p))) return fail('That cell is taken');
     const col = (n: number) => pos.get(n)?.col ?? -1;
     const dropped = chain.edges.filter((e) => (e.to === id && col(e.from) >= p.col) || (e.from === id && col(e.to) <= p.col));
     const blocks = chain.blocks.map((b) => (b.id === id ? { ...b, pos: p } : b));
     const edges = chain.edges.filter((e) => !dropped.includes(e));
-    const label = `Move ${x.name} to r${p.row + 1}c${p.col + 1}` + (dropped.length ? ` (drops ${dropped.map((e) => `${name(e.from)} → ${name(e.to)}`).join(', ')})` : '');
+    const edgeRow = p.row < 0 ? 'a new top row' : p.row >= grid.rows ? 'a new bottom row' : null;
+    const label = `Move ${x.name} ${edgeRow ? `to ${edgeRow}, column ${p.col + 1}` : `to r${p.row + 1}c${p.col + 1}`}` + (dropped.length ? ` (drops ${dropped.map((e) => `${name(e.from)} → ${name(e.to)}`).join(', ')})` : '');
     return finish(compileGrid({ blocks, edges }, opts), label, dropped, [[id, p]]);
   } catch (e) {
     return fail((e as Error).message);

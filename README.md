@@ -27,6 +27,11 @@ batch of writes the editor checks the preset number again, and it locks itself i
 from the front panel or anywhere else (it polls every 4 s). Writes go to the edit buffer only. The editor never
 stores presets or switches between them.
 
+An add or a drop that only fits by moving other blocks out of the way shows in **yellow**: its button, or its
+drop target while dragging. Its tip says what moves and how many writes it takes. That happens when a block goes
+beside one on the top or bottom row, so whole rows slide over, or when blocks have to squeeze into spare columns.
+Yellow edits ask before they write anything.
+
 ### Orientation, phones and tablets
 
 The **⇥** button in the header turns the whole chain so it runs top to bottom instead of left to right, with
@@ -84,7 +89,7 @@ tests and snapshots the block catalog from a running ForgeFX.
 | grid → chain | `chain.ts` | Follows cables through shunts so only block→block edges remain. |
 | chain → view | `layout.ts` | x = longest-path layer, with Outputs pinned to the right. The spine is the path along the device's main row; other paths get lanes above or below, on the side they sit on the grid. A connection that would run through a block gets a detour lane. Empty lanes are removed. |
 | edit | `ops.ts` | Insert on a connection, branch up/down, add a block in parallel above/below, insert before/after, remove (bridges the gap only where no other path carries the signal), connect, disconnect. |
-| chain → grid | `compile.ts` | Stable placement: blocks stay put unless an input pushes them right, and new blocks go where they were added. Long connections get shunt runs, which are shared only when their source or their destination is the same. Falls back to the visual layout, then a fresh layout, when there isn't room. |
+| chain → grid | `compile.ts` | Stable placement: blocks stay put unless an input pushes them right, and new blocks go where they were added. Long connections get shunt runs, which are shared only when their source or their destination is the same. When an edit doesn't fit, spare columns are squeezed out, moving as few blocks as possible. A block added or dropped beside the top or bottom row (or beside a stack of blocks that reaches it) gets a new row: whole rows slide one row over into the nearest free row, so every line keeps its blocks and their order. Anything that still doesn't fit is refused, never re-arranged. |
 | grid → writes | `diff.ts` | Clears, then places, then cables, and only for what changed. Each batch is read back and checked against the plan (✓ in the Writes panel). |
 
 ## What the FM9 itself showed (fw 12.0, preset 402, 2026-12-04)
