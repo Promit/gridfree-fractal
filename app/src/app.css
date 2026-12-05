@@ -11,6 +11,8 @@
   --danger: #ff6b6b;
   /* an add or drop that only fits by moving other blocks out of the way */
   --warn: #f2c14e;
+  /* a Feedback Send feeding its Return inside the device */
+  --feedback: #c792ea;
   --ok: #56c271;
   color-scheme: dark;
   font-family: system-ui, 'Segoe UI', sans-serif;

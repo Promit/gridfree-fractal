@@ -6,6 +6,7 @@
   import { realEdge, type Gap } from '../model/gaps';
   import type { MovePlan, MoveTarget } from '../model/move';
   import type { BigMove } from './bigMove';
+  import { feedbackLinks } from '../model/feedback';
 
   interface Props {
     layout: Layout;
@@ -87,6 +88,45 @@
     }
     return d;
   }
+
+  /** A wire through corner points (flow, lane), with the corners rounded off. */
+  function roundedD(pts: [number, number][], r: number): string {
+    const m = (f: number, l: number) => (vertical ? `${l},${f}` : `${f},${l}`);
+    let d = `M${m(...pts[0])}`;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const [pf, pl] = pts[i - 1];
+      const [f, l] = pts[i];
+      const [nf, nl] = pts[i + 1];
+      const a = Math.min(r, Math.hypot(f - pf, l - pl) / 2);
+      const b = Math.min(r, Math.hypot(nf - f, nl - l) / 2);
+      d += ` L${m(f - Math.sign(f - pf) * a, l - Math.sign(l - pl) * a)} Q${m(f, l)} ${m(f + Math.sign(nf - f) * b, l + Math.sign(nl - l) * b)}`;
+    }
+    return `${d} L${m(...pts[pts.length - 1])}`;
+  }
+
+  // Feedback Send N feeds Return N inside the device, with no cable: the way a signal goes back left.
+  // Drawn as a loop out of the Send, back along the gap between rows on the Return's side (below it,
+  // when both are on one row), and into the Return, so it never runs behind a tile.
+  const feedback = $derived(
+    feedbackLinks(chain).flatMap((e, k) => {
+      const s = layout.nodes.get(e.from);
+      const r = layout.nodes.get(e.to);
+      if (!s || !r) return [];
+      const half = vertical ? BH / 2 : BW / 2;
+      const sf = fpos(s.x) + half;
+      const rf = fpos(r.x) - half;
+      const track = lpos(s.y === r.y ? s.y + 0.5 : s.y + Math.sign(r.y - s.y) * 0.5) + k * 8; // two pairs side by side
+      const pts: [number, number][] = [
+        [sf, lpos(s.y)],
+        [sf + K, lpos(s.y)],
+        [sf + K, track],
+        [rf - K, track],
+        [rf - K, lpos(r.y)],
+        [rf, lpos(r.y)]
+      ];
+      return [{ ...e, d: roundedD(pts, 14) }];
+    })
+  );
 
   // Hover state for connections and blocks. Leaving starts a grace period instead of hiding at
   // once, so the pointer can travel to a button without the buttons vanishing on the way.
@@ -448,6 +488,15 @@
   {/if}
 
   <svg {width} {height} class="wires">
+    <defs>
+      <marker id="feedback-arrow" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto">
+        <path d="M0,1 L9,5 L0,9 z" class="feedback-arrow" />
+      </marker>
+    </defs>
+    {#each feedback as f (f.from)}
+      <path d={f.d} class="feedback" class:lit={highlight === f.from || highlight === f.to} marker-end="url(#feedback-arrow)" />
+      <path d={f.d} class="feedback-hit"><title>{nameOf(f.from)} feeds {nameOf(f.to)} inside the device: a feedback loop, with no cable on the grid</title></path>
+    {/each}
     {#each layout.edges as e, i (`${e.from}>${e.to}`)}
       {@const d = pathD(e.points)}
       <path {d} class="wire" class:lit={edgeLit(e, i)} class:ghost={isGhostEdge(e)} />
@@ -726,6 +775,32 @@
     stroke-width: 3;
     stroke-linecap: round;
     transition: stroke 0.12s;
+  }
+  /* Feedback Send → Return: dotted, in its own colour, with an arrow into the Return */
+  .feedback {
+    fill: none;
+    stroke: var(--feedback);
+    stroke-width: 3;
+    stroke-linecap: round;
+    stroke-dasharray: 0.1 7;
+    opacity: 0.75;
+    transition: opacity 0.12s;
+  }
+  .feedback.lit {
+    opacity: 1;
+  }
+  .feedback-arrow {
+    fill: var(--feedback);
+  }
+  .feedback-hit {
+    fill: none;
+    stroke: transparent;
+    stroke-width: 14;
+    pointer-events: stroke;
+    cursor: help;
+  }
+  .touch .feedback-hit {
+    pointer-events: none;
   }
   .wire.lit {
     stroke: var(--wire-lit);

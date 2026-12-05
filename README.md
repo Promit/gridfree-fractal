@@ -32,6 +32,12 @@ drop target while dragging. Its tip says what moves and how many writes it takes
 beside one on the top or bottom row, so whole rows slide over, or when blocks have to squeeze into spare columns.
 Yellow edits ask before they write anything.
 
+A **Feedback Send** and the **Feedback Return** with the same number are joined inside the device, with no cable on the
+grid. It's the one way a signal can travel back to the left. When a preset has both, the view joins them with a
+dotted purple wire. The wire loops out of the Send, back along the gap between rows, and into the Return, with an
+arrow showing which way the signal goes. It is drawn only and can't be edited like a cable
+(`app/src/lib/model/feedback.ts`).
+
 ### Orientation, phones and tablets
 
 The **⇥** button in the header turns the whole chain so it runs top to bottom instead of left to right, with
