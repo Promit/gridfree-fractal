@@ -27,16 +27,33 @@ batch of writes the editor checks the preset number again, and it locks itself i
 from the front panel or anywhere else (it polls every 4 s). Writes go to the edit buffer only. The editor never
 stores presets or switches between them.
 
+### Over USB in the browser (Browser Direct, no ForgeFX server)
+
+In Chrome, Edge or Firefox the source menu also offers **over USB in this browser**. ForgeFX's browser build runs
+in the page (its device registry, gen-3 drivers and API router, the same code its server runs) and talks to the
+unit over Web MIDI, so nothing else needs to be running. The browser asks for MIDI access with SysEx first.
+Editing works as above: locked until you allow the loaded preset, and the same preset check before every write.
+Windows lets one program at a time hold a MIDI port: quit the ForgeFX server and FM9-Edit before connecting, and
+switch to an offline preset to let the port go again.
+
+The runtime comes from the vendored clones (`vendor/ForgeFX/server/dist/runtime`, which needs
+`npm run build` in `vendor/forgefx-midi`, then in `vendor/ForgeFX/server`). `app/vite.config.ts` points the
+import there, or builds without Browser Direct when it's missing. It loads only on connect (about 1.25 MB
+gzipped). The code is in `app/src/lib/device/direct.ts` (the runtime assembly) and `webmidi.ts` (ForgeFX's
+Transport over Web MIDI, sharing ForgeFX's request queue).
+
 ### Hosted demo (GitHub Pages)
 
-`npm run build:pages --prefix app` builds an offline-only demo into `app/dist`. It has no live device: it opens
-on the first offline preset, and edits go to the in-browser mock device. Asset paths are relative, so the folder
+`npm run build:pages --prefix app` builds the demo into `app/dist`. It opens on the first offline preset, and
+edits go to the in-browser mock device; **Connect over USB** reaches a real unit through Browser Direct (above),
+since GitHub Pages is HTTPS, as Web MIDI requires. Asset paths are relative, so the folder
 works from any subpath, such as `https://<user>.github.io/<repo>/`. `npm run dev:pages --prefix app` runs the same
 mode on :5181. `app/.env.pages` lists the presets the demo offers, in menu order. A dump-backed preset left off
 that list is not bundled at all, so a dump you'd rather not publish can stay out.
 
-`.github/workflows/pages.yml` tests, builds and deploys the demo on every push to `main`. To turn it on, push the
-repo to GitHub and set **Settings → Pages → Source** to **GitHub Actions**.
+`.github/workflows/pages.yml` tests, builds and deploys the demo on every push to `main`. It fetches forgefx-midi
+and ForgeFX at pinned commits and builds them first, for Browser Direct; move those pins when you update
+`vendor/`. To turn it on, push the repo to GitHub and set **Settings → Pages → Source** to **GitHub Actions**.
 
 `npm test --prefix app` runs the model tests: grid↔chain, layout, compile, diff, and device-rule round trips.
 Test fixtures come from `npm run fixtures --prefix app`, which decodes the `.syx` dumps that ship with ForgeFX's

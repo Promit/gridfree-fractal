@@ -14,3 +14,5 @@ declare const __WITH_GIFT__: boolean;
 declare const __WITH_KILLING__: boolean;
 declare const __WITH_SNAPSHOT__: boolean;
 declare const __WITH_FM3__: boolean;
+/** This build carries ForgeFX's browser runtime (Browser Direct), from the vendored clone (set in vite.config.ts). */
+declare const __WITH_DIRECT__: boolean;

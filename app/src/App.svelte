@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte';
   import { Editor } from './lib/editor.svelte';
   import { ForgeFxDevice, MockDevice } from './lib/device/device';
+  import { connectDirect, directSupported } from './lib/device/direct';
   import { MOCK_PRESETS } from './lib/presets';
   import type { BlockInfo, Chain } from './lib/model/types';
   import { gridToChain } from './lib/model/chain';
@@ -20,6 +21,8 @@
 
   /** The hosted demo: offline presets only, opening on the first. */
   const OFFLINE = import.meta.env.VITE_OFFLINE === '1';
+  /** The source id for Browser Direct (the unit over Web MIDI, ForgeFX running in the page). */
+  const USB = 'usb';
   const editor = new Editor();
   let source = $state(OFFLINE ? MOCK_PRESETS[0].id : 'live');
   let highlight = $state<number | null>(null);
@@ -82,11 +85,25 @@
   /** A pending confirmation: what will happen, and what to do on yes. */
   let confirmBox = $state<{ title: string; detail: string; yes: string; run: () => void } | null>(null);
 
+  let connecting = $state(false);
   async function choose(id: string) {
+    const was = source;
     source = id;
     picker = null;
     level = 0;
-    if (!OFFLINE && id === 'live') await editor.open(new ForgeFxDevice());
+    if (id === USB) {
+      // Browser Direct: the browser asks for MIDI access first, then ForgeFX opens in the page
+      connecting = true;
+      editor.error = null;
+      try {
+        await editor.open(await connectDirect());
+      } catch (e) {
+        editor.error = (e as Error).message;
+        source = was; // still showing what was open before
+      } finally {
+        connecting = false;
+      }
+    } else if (!OFFLINE && id === 'live') await editor.open(new ForgeFxDevice());
     else {
       const p = MOCK_PRESETS.find((m) => m.id === id)!;
       await editor.open(new MockDevice(p.label, p.grid()));
@@ -336,12 +353,19 @@
   <header>
     <div class="brand">Chain<span>for Fractal gen-3</span></div>
     <select value={source} onchange={(e) => choose(e.currentTarget.value)}>
+      {#if directSupported}
+        <optgroup label="Live device">
+          <option value={USB}>{OFFLINE ? 'Connect over USB (this browser)' : 'Over USB in this browser (no ForgeFX server)'}</option>
+          {#if !OFFLINE}<option value="live">Through ForgeFX</option>{/if}
+        </optgroup>
+      {:else if !OFFLINE}
+        <option value="live">Live device (ForgeFX)</option>
+      {/if}
       {#if OFFLINE}
         <optgroup label="Demo presets (simulated device)">
           {#each MOCK_PRESETS as p}<option value={p.id}>{p.label}</option>{/each}
         </optgroup>
       {:else}
-        <option value="live">Live device (ForgeFX)</option>
         <optgroup label="Offline (mock device)">
           {#each MOCK_PRESETS as p}<option value={p.id}>{p.label}</option>{/each}
         </optgroup>
@@ -355,7 +379,7 @@
       {/if}
     </div>
     <div class="spacer"></div>
-    {#if editor.busy}<span class="busy">{editor.busy}</span>{/if}
+    {#if editor.busy || connecting}<span class="busy">{editor.busy ?? 'Connecting over USB…'}</span>{/if}
     <button disabled={!editor.undoStack.length || !!editor.busy || !editor.canEdit} onclick={() => editor.undo()} title="Undo (Ctrl+Z)">Undo</button>
     {#if isLive}
       <button onclick={() => editor.refresh()} disabled={!!editor.busy}>Refresh</button>
@@ -405,7 +429,11 @@
           {onaction}
         />
       {:else if !editor.busy}
-        <div class="placeholder">No grid loaded. Pick an offline preset above, or start ForgeFX and connect the unit.</div>
+        <div class="placeholder">
+          No grid loaded. {OFFLINE
+            ? `Pick a demo preset above${directSupported ? ', or connect the unit over USB' : ''}.`
+            : `Pick an offline preset above, or connect the unit${directSupported ? ' over USB or' : ''} through ForgeFX.`}
+        </div>
       {/if}
     </section>
     {#if editor.layout && editor.chain}

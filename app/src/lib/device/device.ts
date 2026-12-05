@@ -48,27 +48,62 @@ export class DeviceError extends Error {
   }
 }
 
-/** ForgeFX over the dev-server proxy (`/api` → localhost:5056). */
+/** A device event from ForgeFX (only `type` is read here: 'changed' means the edit buffer changed). */
+export interface DeviceEvent {
+  type: string;
+}
+
+/** How ForgeFX's API is reached: over HTTP to a ForgeFX server, or in the page (Browser Direct). */
+export interface ForgeFxLink {
+  call(method: string, path: string, body?: string): Promise<{ status: number; text: string }>;
+  /** Device events; returns an unsubscribe function. */
+  events(onEvent: (e: DeviceEvent) => void): () => void;
+  close?(): Promise<void>;
+}
+
+/** A ForgeFX server over HTTP (in development, the dev-server proxy: `/api` → localhost:5056). */
+export function httpLink(base = '/api'): ForgeFxLink {
+  return {
+    async call(method, path, body) {
+      const res = await fetch(base + path, { method, headers: body ? { 'content-type': 'application/json' } : undefined, body });
+      return { status: res.status, text: await res.text() };
+    },
+    events(onEvent) {
+      let es: EventSource | null = null;
+      try {
+        es = new EventSource(`${base}/events`);
+        es.onmessage = (m) => {
+          try {
+            onEvent(JSON.parse(m.data));
+          } catch {
+            /* heartbeat or non-JSON */
+          }
+        };
+      } catch {
+        /* no SSE: the editor's preset polling still keeps it honest */
+      }
+      return () => es?.close();
+    }
+  };
+}
+
+/** The unit through ForgeFX's API, however that is reached. */
 export class ForgeFxDevice implements Device {
   readonly kind = 'live';
   label = 'ForgeFX';
   #catalog: BlockInfo[] | null = null;
-  constructor(readonly base = '/api') {}
+  constructor(readonly link: ForgeFxLink = httpLink()) {}
 
   async #json<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const res = await fetch(this.base + path, {
-      method,
-      headers: body ? { 'content-type': 'application/json' } : undefined,
-      body: body ? JSON.stringify(body) : undefined
-    });
-    const text = await res.text();
+    const res = await this.link.call(method, path, body ? JSON.stringify(body) : undefined);
+    const text = res.text;
     let data: unknown = text;
     try {
       data = JSON.parse(text);
     } catch {
       /* not JSON */
     }
-    if (!res.ok) {
+    if (res.status < 200 || res.status >= 300) {
       const msg = (data as { message?: string; error?: string })?.message ?? (data as { error?: string })?.error ?? text;
       throw new DeviceError(`${method} ${path}: ${res.status} ${msg}`, res.status);
     }

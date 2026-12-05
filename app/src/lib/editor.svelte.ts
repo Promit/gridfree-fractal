@@ -55,11 +55,14 @@ export class Editor {
     if (this.selected !== null && !this.chain?.blocks.some((b) => b.id === this.selected)) this.selected = null;
   }
 
-  #events: EventSource | null = null;
+  #unsubEvents: (() => void) | null = null;
   #poll: ReturnType<typeof setInterval> | null = null;
 
   async open(device: Device) {
     this.#stopLive();
+    // a Browser Direct link holds the unit's MIDI port: let it go, so ForgeFX or the official editor can have it
+    const prev = this.device;
+    if (prev instanceof ForgeFxDevice && prev !== device) void prev.link.close?.().catch(() => {});
     this.device = device;
     this.#setGrid(null);
     this.preset = null;
@@ -69,7 +72,7 @@ export class Editor {
     await this.#run('Loading…', async () => {
       if (device instanceof ForgeFxDevice) {
         const d = await device.detect();
-        if (!d.connected) throw new Error('ForgeFX is running but no device is connected');
+        if (!d.connected) throw new Error('ForgeFX found no device. Check the unit is on and connected over USB.');
       }
       this.catalog = await device.catalog();
       await this.refresh(true);
@@ -179,19 +182,9 @@ export class Editor {
   #startLive() {
     const dev = this.device;
     if (!(dev instanceof ForgeFxDevice)) return;
-    try {
-      this.#events = new EventSource(`${dev.base}/events`);
-      this.#events.onmessage = (m) => {
-        try {
-          const e = JSON.parse(m.data);
-          if (e.type === 'changed' && !this.busy) void this.refresh(true);
-        } catch {
-          /* heartbeat or non-JSON */
-        }
-      };
-    } catch {
-      /* no SSE: polling below still keeps the preset honest */
-    }
+    this.#unsubEvents = dev.link.events((e) => {
+      if (e.type === 'changed' && !this.busy && this.device === dev) void this.refresh(true);
+    });
     // the unit does not push front-panel preset changes, so poll the preset number
     this.#poll = setInterval(async () => {
       if (this.busy || this.device !== dev) return;
@@ -208,8 +201,8 @@ export class Editor {
   }
 
   #stopLive() {
-    this.#events?.close();
-    this.#events = null;
+    this.#unsubEvents?.();
+    this.#unsubEvents = null;
     if (this.#poll) clearInterval(this.#poll);
     this.#poll = null;
   }
