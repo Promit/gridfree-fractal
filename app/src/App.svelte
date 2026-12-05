@@ -26,22 +26,23 @@
   let stageW = $state(0);
   let stageH = $state(0);
   let stage = $state<HTMLElement>();
-  /** Zoom relative to the fitted view (1: all the way out), and that fitted view's own scale. */
-  let zoom = $state(1);
+  /** The zoom levels, relative to the fitted view: the first is all the way out. */
+  const ZOOM_LEVELS = [1, 1.5, 2];
+  let level = $state(0);
+  const zoom = $derived(ZOOM_LEVELS[level]);
+  /** The fitted view's own scale, so the level can be shown in real terms. */
   let fitScale = $state(1);
-  /** Tiles at most this many times their full size. */
-  const MAX_SCALE = 2.5;
-  const maxZoom = $derived(Math.max(1, MAX_SCALE / fitScale));
 
   /**
-   * Zoom to `to`, keeping the point at `anchor` (client coordinates; the middle of the view if not
-   * given) where it is on screen: the view scrolls to make up for the canvas growing or shrinking.
+   * Go to zoom level `to`, keeping the point at `anchor` (client coordinates; the middle of the view
+   * if not given) where it is on screen: the view scrolls to make up for the canvas growing or shrinking.
    */
   async function zoomTo(to: number, anchor?: { x: number; y: number }) {
-    const next = Math.min(maxZoom, Math.max(1, to));
+    const next = Math.min(ZOOM_LEVELS.length - 1, Math.max(0, to));
     const canvas = stage?.querySelector<HTMLElement>('.canvas');
-    if (!stage || !canvas || Math.abs(next - zoom) < 1e-3) {
-      zoom = next;
+    if (next === level) return;
+    if (!stage || !canvas) {
+      level = next;
       return;
     }
     const view = stage.getBoundingClientRect();
@@ -49,28 +50,30 @@
     const before = canvas.getBoundingClientRect();
     const u = (at.x - before.left) / before.width;
     const v = (at.y - before.top) / before.height;
-    zoom = next;
+    level = next;
     await tick();
     const after = canvas.getBoundingClientRect();
     stage.scrollLeft += after.left + u * after.width - at.x;
     stage.scrollTop += after.top + v * after.height - at.y;
   }
-  const ZOOM_STEP = 1.25;
-  // a bigger window fits more at zoom 1, which lowers the cap: stay within it
-  $effect(() => {
-    if (zoom > maxZoom) zoom = maxZoom;
-  });
 
-  // Ctrl+wheel (and a trackpad pinch, which arrives as one) zooms about the pointer. The listener has
-  // to be non-passive to keep the browser from zooming the whole page instead.
+  // Ctrl+wheel (and a trackpad pinch, which arrives as one) steps a level about the pointer: one
+  // mouse-wheel notch, or a pinch's worth of small deltas added up. The listener has to be
+  // non-passive to keep the browser from zooming the whole page instead.
   $effect(() => {
     const el = stage;
     if (!el) return;
+    let sum = 0;
+    let last = 0;
     const wheel = (ev: WheelEvent) => {
       if (!ev.ctrlKey && !ev.metaKey) return;
       ev.preventDefault();
-      const dy = ev.deltaMode === 1 ? ev.deltaY * 40 : ev.deltaY;
-      void zoomTo(zoom * Math.exp(-dy * 0.0025), { x: ev.clientX, y: ev.clientY });
+      if (ev.timeStamp - last > 250) sum = 0; // a new gesture
+      last = ev.timeStamp;
+      sum += ev.deltaMode === 1 ? ev.deltaY * 40 : ev.deltaY;
+      if (Math.abs(sum) < 50) return;
+      void zoomTo(level - Math.sign(sum), { x: ev.clientX, y: ev.clientY });
+      sum = 0;
     };
     el.addEventListener('wheel', wheel, { passive: false });
     return () => el.removeEventListener('wheel', wheel);
@@ -82,7 +85,7 @@
   async function choose(id: string) {
     source = id;
     picker = null;
-    zoom = 1;
+    level = 0;
     if (!OFFLINE && id === 'live') await editor.open(new ForgeFxDevice());
     else {
       const p = MOCK_PRESETS.find((m) => m.id === id)!;
@@ -318,10 +321,10 @@
     }
     // Ctrl + / Ctrl − / Ctrl 0 zoom the chain view, not the page
     if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !picker && !confirmBox) {
-      const step = ev.key === '=' || ev.key === '+' ? ZOOM_STEP : ev.key === '-' || ev.key === '_' ? 1 / ZOOM_STEP : ev.key === '0' ? 0 : null;
-      if (step !== null) {
+      const to = ev.key === '=' || ev.key === '+' ? level + 1 : ev.key === '-' || ev.key === '_' ? level - 1 : ev.key === '0' ? 0 : null;
+      if (to !== null) {
         ev.preventDefault();
-        void zoomTo(step === 0 ? 1 : zoom * step);
+        void zoomTo(to);
       }
     }
   }
@@ -407,9 +410,9 @@
     </section>
     {#if editor.layout && editor.chain}
       <div class="zoom" role="group" aria-label="Zoom">
-        <button onclick={() => zoomTo(zoom / ZOOM_STEP)} disabled={zoom <= 1} title="Zoom out (Ctrl −)" aria-label="Zoom out">−</button>
-        <button class="level" onclick={() => zoomTo(1)} disabled={zoom <= 1} title="Zoom all the way out (Ctrl 0)">{zoom <= 1 ? 'Fit' : `${Math.round(fitScale * zoom * 100)}%`}</button>
-        <button onclick={() => zoomTo(zoom * ZOOM_STEP)} disabled={zoom >= maxZoom} title="Zoom in (Ctrl +, or Ctrl + scroll)" aria-label="Zoom in">+</button>
+        <button onclick={() => zoomTo(level - 1)} disabled={level === 0} title="Zoom out (Ctrl −)" aria-label="Zoom out">−</button>
+        <button class="level" onclick={() => zoomTo(0)} disabled={level === 0} title="Zoom all the way out (Ctrl 0)">{level === 0 ? 'Fit' : `${Math.round(fitScale * zoom * 100)}%`}</button>
+        <button onclick={() => zoomTo(level + 1)} disabled={level === ZOOM_LEVELS.length - 1} title="Zoom in (Ctrl +, or Ctrl + scroll)" aria-label="Zoom in">+</button>
       </div>
     {/if}
     </div>
