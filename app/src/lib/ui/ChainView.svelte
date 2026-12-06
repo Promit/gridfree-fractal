@@ -3,7 +3,6 @@
   import type { BlockInfo, Chain, Edge } from '../model/types';
   import type { ChainAction } from './actions';
   import { familyColor } from './families';
-  import { realEdge, type Gap } from '../model/gaps';
   import type { MovePlan, MoveTarget } from '../model/move';
   import type { BigMove } from './bigMove';
   import { feedbackLinks } from '../model/feedback';
@@ -18,8 +17,6 @@
     ghost?: number | null;
     /** The placeholder's add only fits by moving other blocks out of the way: drawn yellow, like its button. */
     ghostBig?: BigMove | null;
-    /** Shunts in the chain (grid columns that only carry a wire), drawn as dashed tiles. */
-    gaps?: Map<number, Gap>;
     /** Whether an add-a-block action fits on the device grid (null: no, and its button is hidden), and
      *  whether only by moving other blocks out of the way (`big`: its button is yellow, with a tip). */
     canAdd?: (a: ChainAction) => { big: BigMove | null } | null;
@@ -42,7 +39,7 @@
      *  full-size buttons, and a connection's when it is tapped. */
     touch?: boolean;
   }
-  let { layout, chain, catalog, canEdit, highlight = $bindable(null), ghost = null, ghostBig = null, gaps = new Map(), canAdd = () => ({ big: null }), fit, zoom = 1, fitScale = $bindable(1), moveOptions, selected = null, onselect, onaction, vertical = false, touch = false }: Props = $props();
+  let { layout, chain, catalog, canEdit, highlight = $bindable(null), ghost = null, ghostBig = null, canAdd = () => ({ big: null }), fit, zoom = 1, fitScale = $bindable(1), moveOptions, selected = null, onselect, onaction, vertical = false, touch = false }: Props = $props();
 
   // The layout is in flow steps (x, along the chain) and lanes (y, across it). Drawn sideways, flow runs
   // left to right and lanes top to bottom; drawn turned, flow runs top to bottom and lanes left to right.
@@ -157,7 +154,7 @@
     highlight = null;
     blockTimer = setTimeout(() => (hoverBlock = null), GRACE);
   };
-  // A finger has no hover: a tap on a connection or a shunt opens its tools (a tap is a click), and they
+  // A finger has no hover: a tap on a connection opens its tools (a tap is a click), and they
   // stay until a finger comes down anywhere else. A block's tools follow the selection instead.
   function touchDown(ev: PointerEvent) {
     if (ev.pointerType === 'mouse') return;
@@ -169,28 +166,8 @@
     highlight = null;
   }
 
-  // Slots stacked in one column of the view (neighbouring lanes, same grid columns) are drawn as
-  // one tile, and its × closes them together.
-  const slotGroups = $derived.by(() => {
-    const ns = [...layout.nodes.values()].filter((n) => gaps.has(n.id)).sort((a, b) => a.x - b.x || a.y - b.y);
-    const groups: { key: number; x: number; y0: number; y1: number; slots: Gap[] }[] = [];
-    for (const n of ns) {
-      const g = gaps.get(n.id)!;
-      const last = groups.at(-1);
-      const lg = last?.slots[0];
-      if (last && lg && last.x === n.x && n.y === last.y1 + 1 && lg.pos.col === g.pos.col && lg.count === g.count) {
-        last.y1 = n.y;
-        last.slots.push(g);
-      } else groups.push({ key: n.id, x: n.x, y0: n.y, y1: n.y, slots: [g] });
-    }
-    return groups;
-  });
-  const span = (a: number, b: number) => (a === b ? `${a}` : `${a}–${b}`);
-
   const nameOf = (id: number) => chain.blocks.find((b) => b.id === id)?.name ?? `#${id}`;
   const isGhostEdge = (e: Edge) => ghost !== null && (e.from === ghost || e.to === ghost);
-  /** The piece out of a shunt that several inputs run through: it is all of theirs, so no one connection's actions. */
-  const isSharedEdge = (e: Edge) => (gaps.get(e.from)?.froms.length ?? 0) > 1;
   const edgeLit = (e: Edge, i: number) => hoverEdge === i || (highlight !== null && (e.from === highlight || e.to === highlight));
 
   function act(a: ChainAction, ev: MouseEvent) {
@@ -283,7 +260,7 @@
   // Drag a block by its body to move it. Once the pointer has gone a few pixels, every drop the
   // block can take is shown as a dashed target: a dot on a connection (splice it in there), a bar
   // beside a free end (splice it before/after), a bar above or below a block (move to that free
-  // cell), a shunt (move into it), or another block (swap the two). Drops that can't be done
+  // cell), or another block (swap the two). Drops that can't be done
   // are not shown. The target under the pointer says what it will do.
   type Okay = MovePlan & { ok: true; big?: BigMove | null };
   let press: { id: number; pointer: number; x: number; y: number; at: { x: number; y: number }; canMove: boolean } | null = null;
@@ -357,7 +334,7 @@
   const BAR = 14; // thickness of a bar target
   const GAP = 3; // between a bar and the tile it hugs
   const DOT = 30;
-  type TargetBox = { i: number; left: number; top: number; w: number; h: number; shape: 'dot' | 'bar' | 'slot' | 'swap'; big?: boolean };
+  type TargetBox = { i: number; left: number; top: number; w: number; h: number; shape: 'dot' | 'bar' | 'swap'; big?: boolean };
   function boxFor(t: MoveTarget, i: number): TargetBox | null {
     const tile = (id: number) => {
       const n = layout.nodes.get(id);
@@ -373,12 +350,7 @@
         ? { left: dir < 0 ? b.l - GAP - BAR : b.l + BW + GAP, top: b.t, w: BAR, h: BH, shape: 'bar' }
         : { left: b.l, top: dir < 0 ? b.t - GAP - BAR : b.t + BH + GAP, w: BW, h: BAR, shape: 'bar' };
     if (t.kind === 'insert') {
-      // the wire for that connection; one through a slot is two pieces, either will do
-      const es = layout.edges.filter((e) => {
-        const r = realEdge(e, gaps);
-        return r.from === t.edge.from && r.to === t.edge.to;
-      });
-      const e = es.find((x) => !gaps.has(x.from) && !gaps.has(x.to)) ?? es[0];
+      const e = layout.edges.find((x) => x.from === t.edge.from && x.to === t.edge.to);
       return e ? { i, left: at(...e.mid)[0] - DOT / 2, top: at(...e.mid)[1] - DOT / 2, w: DOT, h: DOT, shape: 'dot' } : null;
     }
     if (t.kind === 'before' || t.kind === 'after') {
@@ -393,13 +365,9 @@
       const b = tile(t.beside.block);
       return b ? { i, ...laneBar(b, t.beside.dir) } : null;
     }
-    if (t.slot !== undefined) {
-      const b = tile(t.slot);
-      return b ? { i, left: b.l, top: b.t, w: BW, h: BH, shape: 'slot' } : null;
-    }
     return null;
   }
-  // A finger's tools: labelled, full-size buttons in a bar under the selected block (or the tapped shunt),
+  // A finger's tools: labelled, full-size buttons in a bar under the selected block,
   // above it when there's no room below. The bar keeps its size whatever the zoom.
   type Tool = { label: string; action: ChainAction; danger?: boolean; big?: BigMove | null };
   const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
@@ -412,7 +380,7 @@
       const x = Math.min(Math.max(mid, half), Math.max(half, width - half));
       return { label, items, up, x, y: up ? top - gap : bottom + gap };
     };
-    if (selected !== null && blockById.has(selected) && !gaps.has(selected)) {
+    if (selected !== null && blockById.has(selected)) {
       const n = layout.nodes.get(selected);
       if (!n) return null;
       const id = selected;
@@ -431,26 +399,6 @@
       add(`+ ${cap(sideWord(1))}`, below);
       items.push({ label: '× Remove', action: { kind: 'remove', block: id }, danger: true });
       return place(cy(n) - BH / 2, cy(n) + BH / 2, cx(n), `${nameOf(id)}: tools`, items);
-    }
-    const sg = hoverBlock === null ? undefined : slotGroups.find((g) => g.key === hoverBlock);
-    if (sg) {
-      const items: Tool[] = [];
-      sg.slots.forEach((g, k) => {
-        const fill: ChainAction = { kind: 'shunt', froms: g.froms, to: g.to, dir: 0, at: g.pos };
-        const up: ChainAction = { kind: 'shunt', froms: g.froms, to: g.to, dir: -1, at: { row: g.pos.row - 1, col: g.pos.col } };
-        const down: ChainAction = { kind: 'shunt', froms: g.froms, to: g.to, dir: 1, at: { row: g.pos.row + 1, col: g.pos.col } };
-        const add = (label: string, action: ChainAction) => {
-          const f = canAdd(action);
-          if (f) items.push({ label, action, big: f.big });
-        };
-        add(sg.slots.length > 1 ? `+ Insert, row ${g.pos.row + 1}` : '+ Insert', fill);
-        if (k === 0) add(`+ Branch ${sideWord(-1)}`, up);
-        if (k === sg.slots.length - 1) add(`+ Branch ${sideWord(1)}`, down);
-      });
-      items.push({ label: '× Close up', action: { kind: 'closeGap', gaps: sg.slots.map((g) => g.id) }, danger: true });
-      const a0 = at(sg.x, sg.y0);
-      const a1 = at(sg.x, sg.y1);
-      return place(a0[1] - BH / 2, a1[1] + BH / 2, (a0[0] + a1[0]) / 2, 'Shunt: tools', items);
     }
     return null;
   });
@@ -502,7 +450,7 @@
     {#each layout.edges as e, i (`${e.from}>${e.to}`)}
       {@const d = pathD(e.points)}
       <path {d} class="wire" class:lit={edgeLit(e, i)} class:ghost={isGhostEdge(e)} class:big={isGhostEdge(e) && !!ghostBig} />
-      {#if !isGhostEdge(e) && !isSharedEdge(e)}
+      {#if !isGhostEdge(e)}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <path
           {d}
@@ -513,7 +461,7 @@
           oncontextmenu={(ev) => {
             if (!canEdit || touch) return;
             ev.preventDefault();
-            act({ kind: 'disconnect', edge: realEdge(e, gaps) }, ev);
+            act({ kind: 'disconnect', edge: { from: e.from, to: e.to } }, ev);
           }}
         />
       {/if}
@@ -530,9 +478,7 @@
   {#each [...layout.nodes.values()] as n (n.id)}
     {@const b = blockById.get(n.id)}
     {@const bi = info(n.id)}
-    {#if gaps.has(n.id)}
-      <!-- slots are drawn below, merged where they stack -->
-    {:else if b && n.id === ghost}
+    {#if b && n.id === ghost}
       <div class="block ghost" class:big={!!ghostBig} title={ghostBig?.tip} style:left="{cx(n) - BW / 2}px" style:top="{cy(n) - BH / 2}px" style:width="{BW}px" style:height="{BH}px">
         <div class="title">New block</div>
         <div class="sub">{ghostBig ? ghostBig.short : 'goes here'}</div>
@@ -604,82 +550,12 @@
     {/if}
   {/each}
 
-  {#each slotGroups as sg (sg.key)}
-    {@const total = sg.slots.reduce((t, g) => t + g.count, 0)}
-    <!-- the label counts columns only: a stacked tile is already as tall as its rows (and stacked ones span the same columns) -->
-    {@const wide = sg.slots[0].count}
-    {@const rows = sg.slots.map((g) => g.pos.row + 1)}
-    {@const c0 = sg.slots[0].pos.col + 1}
-    {@const a0 = at(sg.x, sg.y0)}
-    {@const a1 = at(sg.x, sg.y1)}
-    {@const open = canEdit && hoverBlock === sg.key && !drag && !move}
-    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-    <div
-      class="block slot"
-      style:left="{a0[0] - BW / 2}px"
-      style:top="{a0[1] - BH / 2}px"
-      style:width="{a1[0] - a0[0] + BW}px"
-      style:height="{a1[1] - a0[1] + BH}px"
-      onmouseenter={() => !touch && enterBlock(sg.key)}
-      onmouseleave={() => !touch && leaveBlock()}
-      onclick={() => touch && canEdit && enterBlock(sg.key)}
-    >
-      <div class="title">{wide === 1 ? 'Shunt' : `${wide} shunts`}</div>
-      <div class="sub">
-        <span class="pos">{rows.map((r) => 'r' + r).join(', ')} c{span(c0, c0 + sg.slots[0].count - 1)}</span>
-      </div>
-      <!-- one lane per shunt row: where a connection drag can be dropped, with that row's ports.
-           Out of a shunt: what runs through it goes on to the block too. Into it: on to its block. -->
-      {#each sg.slots as g (g.id)}
-        {@const o = at(sg.x, layout.nodes.get(g.id)?.y ?? sg.y0)}
-        <div class="lane" data-block={g.id} style:left="{o[0] - a0[0] - 2}px" style:top="{o[1] - a0[1] - 2}px" style:width="{BW}px" style:height="{BH}px">
-          {#if open}
-            <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <div class="port in" title="Drag onto a block to feed it into this shunt, on to {nameOf(g.to)}" onpointerdown={(ev) => startDrag(g.id, -1, ev)}></div>
-            <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <div class="port out" title="Drag onto a block to send what runs through this shunt to it too" onpointerdown={(ev) => startDrag(g.id, 1, ev)}></div>
-          {/if}
-        </div>
-      {/each}
-      {#if open && !touch}
-        <!-- the wire's own adds, aimed at this shunt's cell or the cell right above or below it;
-             a stacked tile gets a + on each of its rows, and the branches on its outer ones -->
-        {#each sg.slots as g, k (g.id)}
-          {@const fill: ChainAction = { kind: 'shunt', froms: g.froms, to: g.to, dir: 0, at: g.pos }}
-          {@const up: ChainAction = { kind: 'shunt', froms: g.froms, to: g.to, dir: -1, at: { row: g.pos.row - 1, col: g.pos.col } }}
-          {@const down: ChainAction = { kind: 'shunt', froms: g.froms, to: g.to, dir: 1, at: { row: g.pos.row + 1, col: g.pos.col } }}
-          {@const o = at(sg.x, layout.nodes.get(g.id)?.y ?? sg.y0)}
-          {@const fFill = canAdd(fill)}
-          {@const fUp = k === 0 ? canAdd(up) : null}
-          {@const fDown = k === sg.slots.length - 1 ? canAdd(down) : null}
-          {#if fFill}
-            <button class="b add fill" class:big={fFill.big} style:left="{o[0] - a0[0] + BW / 2 - 14}px" style:top="{o[1] - a0[1] + BH / 2 - 14}px" title={fFill.big?.tip ?? 'Insert a block in this shunt'} onclick={(ev) => act(fill, ev)}>+</button>
-          {/if}
-          {#if fUp}
-            <button class="b add above" class:big={fUp.big} title={fUp.big?.tip ?? `Add a parallel branch ${sideWord(-1)}`} onclick={(ev) => act(up, ev)}>+</button>
-          {/if}
-          {#if fDown}
-            <button class="b add below" class:big={fDown.big} title={fDown.big?.tip ?? `Add a parallel branch ${sideWord(1)}`} onclick={(ev) => act(down, ev)}>+</button>
-          {/if}
-        {/each}
-        <button
-          class="b remove"
-          title="Close up {total === 1 ? 'this shunt' : 'these shunts'}, moving as few blocks as possible"
-          onclick={(ev) => act({ kind: 'closeGap', gaps: sg.slots.map((g) => g.id) }, ev)}>×</button
-        >
-      {/if}
-    </div>
-  {/each}
-
   {#if canEdit && hoverEdge !== null && layout.edges[hoverEdge] && !drag && !move}
     {@const e = layout.edges[hoverEdge]}
-    {@const edge = realEdge(e, gaps)}
-    <!-- the wire out of a shunt tile sits level with the tile's last column, so its adds aim there -->
-    {@const out = gaps.get(e.from)}
-    {@const aim = out && Number.isInteger(out.pos.row) ? { row: out.pos.row, col: out.pos.col + out.count - 1 } : undefined}
-    {@const up: ChainAction = { kind: 'branch', edge, dir: -1, at: aim }}
-    {@const ins: ChainAction = { kind: 'insert', edge, at: aim }}
-    {@const down: ChainAction = { kind: 'branch', edge, dir: 1, at: aim }}
+    {@const edge = { from: e.from, to: e.to }}
+    {@const up: ChainAction = { kind: 'branch', edge, dir: -1 }}
+    {@const ins: ChainAction = { kind: 'insert', edge }}
+    {@const down: ChainAction = { kind: 'branch', edge, dir: 1 }}
     {@const fUp = canAdd(up)}
     {@const fIns = canAdd(ins)}
     {@const fDown = canAdd(down)}
@@ -702,7 +578,7 @@
     </div>
   {/if}
 
-  <!-- a finger's tools for the selected block or the tapped shunt: full-size buttons by the tile -->
+  <!-- a finger's tools for the selected block: full-size buttons by the tile -->
   {#if touchTools}
     <div
       class="touchbar"
@@ -853,17 +729,6 @@
       0 0 0 2px var(--accent),
       0 0 0 6px color-mix(in srgb, var(--accent) 25%, transparent),
       0 6px 18px rgba(0, 0, 0, 0.45);
-  }
-  .block.slot {
-    background: transparent;
-    border: 2px dashed var(--tile-border);
-    color: var(--muted);
-  }
-  .block.slot .title {
-    font-weight: 500;
-  }
-  .lane {
-    position: absolute;
   }
   .block.ghost {
     /* opaque, so its own wires (drawn to its centre) don't show through the text */
@@ -1228,7 +1093,6 @@
     border-radius: 50%;
     background: var(--bg);
   }
-  .target.slot::before,
   .target.swap::before {
     inset: 0;
   }

@@ -1,7 +1,7 @@
 // Signal chain → the chain view's layout. It follows the device grid: the view is the grid with the
 // rows and columns that hold no blocks squeezed out (columns that only carry wiring, rows of shunts).
 //
-//  x = the block's grid column, counting only columns with blocks in them (an empty slot counts)
+//  x = the block's grid column, counting only columns with blocks in them
 //  y = the block's grid row, counting only rows with blocks in them
 //
 // So blocks keep their places relative to each other exactly as on the device: what is above, below,

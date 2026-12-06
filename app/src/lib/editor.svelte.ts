@@ -5,7 +5,6 @@ import { computeLayout } from './model/layout';
 import { compileGrid } from './model/compile';
 import { diffGrids, gridSignature } from './model/diff';
 import type { ChainEdit } from './model/ops';
-import { withGaps } from './model/gaps';
 import { ForgeFxDevice, type Device, type PresetRef } from './device/device';
 
 export interface LogEntry {
@@ -47,8 +46,7 @@ export class Editor {
 
   chain = $derived(this.grid ? gridToChain(this.grid, this.catalog) : null);
   /** The chain plus its empty slots (spare grid columns inside it), which the view draws too. */
-  gapped = $derived(this.chain ? withGaps(this.chain) : null);
-  layout = $derived(this.gapped ? computeLayout(this.gapped.chain) : null);
+  layout = $derived(this.chain ? computeLayout(this.chain) : null);
   canEdit = $derived(this.device?.kind === 'mock' || (this.unlockedPreset !== null && this.preset?.number === this.unlockedPreset));
 
   /** The block the user selected, by effect id. Nothing acts on it yet (there is no block editing),

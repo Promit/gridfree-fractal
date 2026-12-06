@@ -9,7 +9,6 @@
 import type { BlockInfo, Chain, Edge, Grid, GridPos } from './types';
 import { compileGrid } from './compile';
 import { gridSignature } from './diff';
-import { findSlots, isGap, type Gap } from './gaps';
 import { insertAfter, insertBefore, insertOnEdge, removeBlock, type ChainEdit } from './ops';
 
 export type MoveTarget =
@@ -17,8 +16,8 @@ export type MoveTarget =
   | { kind: 'before'; block: number }
   | { kind: 'after'; block: number }
   | { kind: 'swap'; block: number }
-  /** `beside`: the cell right above (-1) or below (+1) that block, or that empty slot (a negative id). `slot`: a cell of that empty slot. */
-  | { kind: 'cell'; pos: GridPos; beside?: { block: number; dir: -1 | 1 }; slot?: number };
+  /** `beside`: the cell right above (-1) or below (+1) that block. */
+  | { kind: 'cell'; pos: GridPos; beside?: { block: number; dir: -1 | 1 } };
 
 export type MovePlan =
   | { ok: true; block: number; target: MoveTarget; grid: Grid; moved: number[]; dropped: Edge[]; label: string; strategy: 'stable' | 'compact' | 'slide'; slid?: -1 | 1 }
@@ -69,19 +68,6 @@ export function moveTargets(chain: Chain, grid: Grid, id: number): MoveTarget[] 
       if (occupied.has(key(p)) || p.row < -1 || p.row > grid.rows || (offGrid(p) && b.id === id)) continue;
       out.push({ kind: 'cell', pos: p, beside: { block: b.id, dir } });
     }
-  }
-  // the free cells of each empty slot, and the free cells right above and below it
-  const slots = findSlots(chain).filter((g) => Number.isInteger(g.pos.row)); // one drawn between rows has no grid row of its own
-  const cellsOf = (g: Gap) => Array.from({ length: g.count }, (_, k) => ({ row: g.pos.row, col: g.pos.col + k }));
-  const inSlot = new Set(slots.flatMap(cellsOf).map(key));
-  for (const g of slots) {
-    for (const p of cellsOf(g)) if (!occupied.has(key(p))) out.push({ kind: 'cell', pos: p, slot: g.id });
-    for (const dir of [-1, 1] as const)
-      for (const c of cellsOf(g)) {
-        const p = { row: c.row + dir, col: c.col };
-        if (p.row < -1 || p.row > grid.rows || occupied.has(key(p)) || inSlot.has(key(p))) continue;
-        out.push({ kind: 'cell', pos: p, beside: { block: g.id, dir } });
-      }
   }
   return out;
 }
@@ -164,34 +150,17 @@ export function planMove(chain: Chain, grid: Grid, id: number, target: MoveTarge
   }
 }
 
-/**
- * The drops on offer for a block, worked out in full. An empty slot wider than one column is one
- * drop: the column that keeps the most of the block's connections, then moves the fewest blocks,
- * then the leftmost.
- */
+/** The drops on offer for a block, worked out in full. */
 export function moveOptions(chain: Chain, grid: Grid, id: number): MovePlan[] {
   const plans: MovePlan[] = [];
-  const bySlot = new Map<string, MovePlan>();
   const seen = new Set<string>();
   for (const t of moveTargets(chain, grid, id)) {
     const plan = planMove(chain, grid, id, t);
-    // a slot is one tile however wide: its cells, and the cells above and below it, are one drop each
-    const group = t.kind !== 'cell' ? null : t.slot !== undefined ? `in${t.slot}` : t.beside && isGap(t.beside.block) ? `by${t.beside.block}${t.beside.dir}` : null;
-    if (group) {
-      const best = bySlot.get(group);
-      if (!plan.ok) {
-        if (!best) bySlot.set(group, plan);
-        continue;
-      }
-      const score = (m: MovePlan) => (m.ok ? m.dropped.length * 1000 + m.moved.length * 10 : Infinity);
-      if (!best || score(plan) < score(best)) bySlot.set(group, plan);
-      continue;
-    }
     // the same cell can be next to two blocks: offer it beside each
     const k = describe(t) + (t.kind === 'cell' && t.beside ? `@${t.beside.block}${t.beside.dir}` : '');
     if (seen.has(k)) continue;
     seen.add(k);
     plans.push(plan);
   }
-  return [...plans, ...bySlot.values()];
+  return plans;
 }

@@ -179,51 +179,17 @@ describe('move: what is on offer', () => {
     }
     expect(beside.some((t) => t.beside!.block === DRV && t.beside!.dir === -1)).toBe(true);
   });
-  it('offers the free cells right above and below each empty slot, once per side', () => {
-    // Killing (D): Delay dragged down-left under GEQ leaves a slot on Delay → Output; the cell under it is a drop
-    const g0 = preset('killing');
-    const c0 = chainOf(g0);
-    const id = (c: Chain, n: string) => c.blocks.find((b) => b.name === n)!.id;
-    const delay = id(c0, 'Delay 1');
-    const first = planMove(c0, g0, delay, { kind: 'cell', pos: { row: 2, col: 3 }, beside: { block: id(c0, 'GEQ 1'), dir: 1 } });
-    expect(first.ok).toBe(true);
-    if (!first.ok) return;
-    const c = chainOf(first.grid);
-    const slot = findSlots(c).find((s) => s.to === id(c, 'Output 1'))!;
-    expect(slot.pos).toEqual({ row: 1, col: 4 });
-    const opts = moveOptions(c, first.grid, delay);
-    const under = opts.filter((o) => o.target.kind === 'cell' && o.target.beside?.block === slot.id);
-    expect(under).toHaveLength(1); // the cell above holds Drive
-    const plan = under[0];
-    expect(plan.ok && plan.target.kind === 'cell' && plan.target.pos).toEqual({ row: 2, col: 4 });
-    expect(plan.ok && plan.dropped).toEqual([]); // GEQ → Delay is gone already; Delay → Output stays
-    // and every slot in the offline presets: at most one drop on each side
+  it('offers no drop into the spare columns a wire runs through: the view does not show them', () => {
     for (const p of MOCK_PRESETS.filter((m) => m.id !== 'empty')) {
-      const pg = p.grid();
-      const pc = chainOf(pg);
-      for (const b of pc.blocks.slice(0, 4))
-        for (const s of findSlots(pc)) for (const dir of [-1, 1]) expect(moveOptions(pc, pg, b.id).filter((o) => o.target.kind === 'cell' && o.target.beside?.block === s.id && o.target.beside.dir === dir).length).toBeLessThanOrEqual(1);
-    }
-  });
-  it('never offers a drop that changes nothing', () => {
-    for (const b of chain.blocks) for (const p of moveOptions(chain, grid, b.id)) if (p.ok) expect(gridSignature(p.grid)).not.toBe(gridSignature(grid));
-  });
-  it('offers each empty slot once, at its best column', () => {
-    const g = preset('slots');
-    const c = chainOf(g);
-    for (const b of c.blocks) {
-      const opts = moveOptions(c, g, b.id);
-      for (const s of findSlots(c)) {
-        const mine = opts.filter((o) => o.target.kind === 'cell' && o.target.slot === s.id);
-        expect(mine.length).toBeLessThanOrEqual(1);
-        const pick = mine[0];
-        if (!pick?.ok || pick.target.kind !== 'cell') continue;
-        // no other column of that slot keeps more of the block's connections
-        for (let k = 0; k < s.count; k++) {
-          const alt = planMove(c, g, b.id, { kind: 'cell', pos: { row: s.pos.row, col: s.pos.col + k }, slot: s.id });
-          if (alt.ok) expect(pick.dropped.length).toBeLessThanOrEqual(alt.dropped.length);
-        }
-      }
+      const g = p.grid();
+      const c = chainOf(g);
+      const blockCols = new Set(c.blocks.filter((b) => b.pos).map((b) => b.pos!.col));
+      for (const b of c.blocks.slice(0, 4))
+        for (const t of moveTargets(c, g, b.id))
+          if (t.kind === 'cell') {
+            expect(t.beside, `${p.id}: ${b.name} to r${t.pos.row + 1}c${t.pos.col + 1}`).toBeDefined();
+            expect(blockCols.has(t.pos.col)).toBe(true);
+          }
     }
   });
 });

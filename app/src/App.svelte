@@ -9,11 +9,10 @@
   import { computeLayout } from './lib/model/layout';
   import { compileGrid } from './lib/model/compile';
   import { diffGrids } from './lib/model/diff';
-  import { branchAtShunt, branchFromEdge, connectAll, insertAfter, insertAtShunt, insertBefore, insertOnEdge, parallelTo, removeBlock, removeEdge, replaceBlock, seedChain } from './lib/model/ops';
+  import { branchFromEdge, connectAll, insertAfter, insertBefore, insertOnEdge, parallelTo, removeBlock, removeEdge, replaceBlock, seedChain } from './lib/model/ops';
   import { needsPicker, type ChainAction } from './lib/ui/actions';
   import { bigDrop, bigMove, listNames, type BigMove } from './lib/ui/bigMove';
   import type { ChainEdit } from './lib/model/ops';
-  import { closeGaps, withGaps } from './lib/model/gaps';
   import { moveOptions, planMove, type MoveTarget } from './lib/model/move';
   import ChainView from './lib/ui/ChainView.svelte';
   import BlockPicker from './lib/ui/BlockPicker.svelte';
@@ -173,15 +172,10 @@
       else if (action.kind === 'remove') void editor.apply(removeBlock(chain, action.block));
       else if (action.kind === 'disconnect') void editor.apply(removeEdge(chain, action.edge));
       else if (action.kind === 'connect') {
-        // a shunt stands for what runs through it: out of one, every input it carries; into one, on to its block
-        const gaps = editor.gapped?.gaps;
-        const sources = gaps?.get(action.from)?.froms ?? [action.from];
-        const target = gaps?.get(action.to)?.to ?? action.to;
         // a drop onto a block it already feeds does nothing, without a word
-        const fresh = sources.filter((from) => !chain.edges.some((e) => e.from === from && e.to === target));
-        if (fresh.length) void editor.apply(connectAll(chain, fresh.map((from) => ({ from, to: target }))));
+        const { from, to } = action;
+        if (!chain.edges.some((e) => e.from === from && e.to === to)) void editor.apply(connectAll(chain, [{ from, to }]));
       }
-      else if (action.kind === 'closeGap') closeSlots(action.gaps);
       else if (action.kind === 'move') moveBlock(action.block, action.target);
       else if (action.kind === 'seed') {
         const find = (n: string) => editor.catalog.find((b) => b.name === n)!;
@@ -194,45 +188,13 @@
 
   /** The edit an add-a-block action makes, once the block is chosen. */
   function editFor(a: ChainAction, chain: Chain, b: BlockInfo): ChainEdit | null {
-    if (a.kind === 'insert') return insertOnEdge(chain, a.edge, b, a.at);
-    if (a.kind === 'branch') return branchFromEdge(chain, a.edge, b, a.dir, a.at);
-    if (a.kind === 'shunt') return a.dir === 0 ? insertAtShunt(chain, a.froms, a.to, b, a.at) : branchAtShunt(chain, a.froms, a.to, b, a.at, a.dir);
+    if (a.kind === 'insert') return insertOnEdge(chain, a.edge, b);
+    if (a.kind === 'branch') return branchFromEdge(chain, a.edge, b, a.dir);
     if (a.kind === 'parallel') return parallelTo(chain, a.block, b, a.dir);
     if (a.kind === 'before') return insertBefore(chain, a.block, b);
     if (a.kind === 'after') return insertAfter(chain, a.block, b);
     if (a.kind === 'replace') return replaceBlock(chain, a.block, b);
     return null;
-  }
-
-  /** Close up shunts (one tile's worth). One block moving is applied at once; more than one asks first. */
-  function closeSlots(ids: number[]) {
-    const chain = editor.chain;
-    const grid = editor.grid;
-    const slots = ids.map((id) => editor.gapped?.gaps.get(id)).filter((g) => g !== undefined);
-    if (!chain || !grid || !slots.length) return;
-    const res = closeGaps(chain, slots, grid);
-    if (!res.ok) {
-      editor.error = `Can't close that: ${res.error}`;
-      return;
-    }
-    const what = slots.reduce((t, g) => t + g.count, 0) === 1 ? 'shunt' : 'shunts';
-    const label = `Close up ${what} before ${slots.map((g) => nameOf(g.to)).join(' and ')}`;
-    if (res.moved.length <= 1) {
-      void editor.applyGrid(label, res.grid, res.moved);
-      return;
-    }
-    const names = res.moved.map(nameOf);
-    const writes = diffGrids(grid, res.grid).length;
-    const time = editor.device?.kind === 'live' ? `, about ${Math.ceil(writes * 0.5)} s` : '';
-    const cols = res.directions.length;
-    const dirs = new Set(res.directions);
-    const way = dirs.size > 1 ? 'left and right' : dirs.has('pull') ? 'left' : 'right';
-    confirmBox = {
-      title: `Move ${res.moved.length} blocks on the device?`,
-      detail: `Closing up ${what === 'shunt' ? 'this shunt' : 'these shunts'} moves ${names.join(', ')} ${cols === 1 ? 'one column' : `${cols} columns`} ${way}: ${writes} writes${time}. Block settings are kept.`,
-      yes: `Move ${res.moved.length} blocks`,
-      run: () => void editor.applyGrid(label, res.grid, res.moved)
-    };
   }
 
   /** Every drop a block could be dragged to, against the grid as it is now. */
@@ -327,10 +289,9 @@
     const t = trial(picker.action);
     if (!t) return null;
     const c = t.res.ok ? gridToChain(t.res.grid, editor.catalog) : t.edit.chain;
-    const g = withGaps(c);
     // the same yellow as the button that opened the picker, when the add only fits by moving others
     const big = t.res.ok && editor.grid ? bigMove(t.res, nameOf, diffGrids(editor.grid, t.res.grid).length, vertical) : null;
-    return { chain: c, gapped: g, layout: computeLayout(g.chain), ghost: t.stand.effectId, big };
+    return { chain: c, layout: computeLayout(c), ghost: t.stand.effectId, big };
   });
 
   // Where the placeholder landed on screen, so the picker can sit beside it instead of over it.
@@ -382,8 +343,6 @@
         return `Insert after ${nameOf(a.block)}`;
       case 'replace':
         return `Change ${nameOf(a.block)} to…`;
-      case 'shunt':
-        return a.dir === 0 ? `Insert in the shunt before ${nameOf(a.to)}` : `New branch ${side(a.dir)} the shunt before ${nameOf(a.to)}`;
       default:
         return 'Add block';
     }
@@ -540,7 +499,7 @@
   <main>
     <!-- the room measured for fitting is the wrapper's, which doesn't shrink when scroll bars appear -->
     <div class="stage-wrap" bind:clientWidth={stageW} bind:clientHeight={stageH}>
-    <!-- a press anywhere on the stage but a block or a button clears the selection (a shunt is not selectable) -->
+    <!-- a press anywhere on the stage but a block or a button clears the selection -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <section
       class="stage"
@@ -555,7 +514,6 @@
           chain={preview?.chain ?? editor.chain}
           ghost={preview?.ghost ?? null}
           ghostBig={preview?.big ?? null}
-          gaps={(preview?.gapped ?? editor.gapped)?.gaps}
           {canAdd}
           moveOptions={optionsFor}
           catalog={editor.catalog}
@@ -598,10 +556,9 @@
   <footer>
     {#if touch}
       Tap a block for its tools, then drag it to move it (dashed targets show where it can go) or drag a dot on its edge onto
-      another block to connect them. Tap a connection to <b>+</b> insert, branch or <b>×</b> disconnect, or a dashed
-      <b>shunt</b> to fill or close it. Pinch to zoom.
+      another block to connect them. Tap a connection to <b>+</b> insert, branch or <b>×</b> disconnect. Pinch to zoom.
     {:else}
-    Hover a connection: <b>+</b> insert · <b>{vertical ? '← →' : '↑ ↓'}</b> branch · <b>×</b> disconnect. Dashed <b>shunts</b> are grid columns that only carry a wire: <b>×</b> closes one up. Hover a block: <b>+</b> on a side adds a block there · <b>⇄</b> or <b>double-click</b> changes it to another block · <b>×</b> removes it · drag a dot on its {vertical ? 'top or bottom' : 'left or right'} edge onto another block to connect · <b>drag the block</b> to move it (dashed targets show where it can go; Esc cancels). Ctrl+Z undoes. Ctrl+scroll or Ctrl +/− zooms; Ctrl+0 fits.
+    Hover a connection: <b>+</b> insert · <b>{vertical ? '← →' : '↑ ↓'}</b> branch · <b>×</b> disconnect. Hover a block: <b>+</b> on a side adds a block there · <b>⇄</b> or <b>double-click</b> changes it to another block · <b>×</b> removes it · drag a dot on its {vertical ? 'top or bottom' : 'left or right'} edge onto another block to connect · <b>drag the block</b> to move it (dashed targets show where it can go; Esc cancels). Ctrl+Z undoes. Ctrl+scroll or Ctrl +/− zooms; Ctrl+0 fits.
     {/if}
   </footer>
 </div>
