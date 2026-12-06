@@ -202,7 +202,7 @@
   const optionsFor = (id: number) => {
     const grid = editor.grid;
     if (!editor.chain || !grid) return [];
-    return moveOptions(editor.chain, grid, id).map((p) => (p.ok ? { ...p, big: bigDrop(p, nameOf, diffGrids(grid, p.grid).length, vertical, p.block) } : p));
+    return moveOptions(editor.chain, grid, id).map((p) => (p.ok ? { ...p, big: bigDrop(p, grid, nameOf, vertical, p.block) } : p));
   };
 
   /** A dropped block. Worked out again against the grid as it is now; one block moving is applied at once, more asks first. */
@@ -217,7 +217,7 @@
     }
     // the same test as the yellow target: a drop that moves only the dropped block just happens
     const writes = diffGrids(grid, plan.grid).length;
-    if (!bigDrop(plan, nameOf, writes, vertical, id)) {
+    if (!bigDrop(plan, grid, nameOf, vertical, id)) {
       void editor.applyGrid(plan.label, plan.grid, plan.moved);
       return;
     }
@@ -248,7 +248,7 @@
       const grid = editor.grid;
       const res = grid && compileGrid(edit.chain, { rows: grid.rows, cols: grid.cols, model: grid.model, name: grid.name, prev: grid, hints: edit.hints });
       const writes = grid && res?.ok ? diffGrids(grid, res.grid).length : 0;
-      const big = res?.ok ? bigMove(res, nameOf, writes, vertical) : null;
+      const big = grid && res?.ok ? bigMove(res, grid, nameOf, vertical) : null;
       if (!res?.ok || !big) {
         void apply();
         return;
@@ -290,7 +290,7 @@
     if (!t) return null;
     const c = t.res.ok ? gridToChain(t.res.grid, editor.catalog) : t.edit.chain;
     // the same yellow as the button that opened the picker, when the add only fits by moving others
-    const big = t.res.ok && editor.grid ? bigMove(t.res, nameOf, diffGrids(editor.grid, t.res.grid).length, vertical) : null;
+    const big = t.res.ok && editor.grid ? bigMove(t.res, editor.grid, nameOf, vertical) : null;
     return { chain: c, layout: computeLayout(c), ghost: t.stand.effectId, big };
   });
 
@@ -322,7 +322,7 @@
     if (fitCache.has(k)) return fitCache.get(k)!;
     const grid = editor.grid;
     const res = trial(a)?.res;
-    const fit = grid && res?.ok ? { big: bigMove(res, nameOf, diffGrids(grid, res.grid).length, vertical) } : null;
+    const fit = grid && res?.ok ? { big: bigMove(res, grid, nameOf, vertical) } : null;
     fitCache.set(k, fit);
     return fit;
   }
