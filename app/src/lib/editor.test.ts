@@ -74,13 +74,18 @@ describe('block selection', () => {
 
   it('keeps the selection through edits that leave the block in place, and moves with it', async () => {
     const e = await open();
-    e.select(CAB);
+    e.select(AMP);
+    const was = e.selection!.pos!;
     expect(await e.apply(insertOnEdge(e.chain!, { from: AMP, to: CAB }, info(e, 'Chorus 1')))).toBe(true);
-    expect(e.selection?.pos).toEqual({ row: 1, col: 7 }); // pushed one column right, still selected
-    const plan = planMove(e.chain!, e.grid!, CAB, { kind: 'cell', pos: { row: 0, col: 7 }, beside: { block: CAB, dir: -1 } });
+    // the Amp moves left into the spare column before it, rather than the Cab and all after it right
+    expect(e.selection?.pos?.row).toBe(was.row);
+    expect(e.selection!.pos!.col).toBeLessThan(was.col);
+    e.select(CAB);
+    const cab = e.selection!.pos!;
+    const plan = planMove(e.chain!, e.grid!, CAB, { kind: 'cell', pos: { row: 0, col: cab.col }, beside: { block: CAB, dir: -1 } });
     if (!plan.ok) throw new Error(plan.error);
     await e.applyGrid(plan.label, plan.grid, plan.moved);
-    expect(e.selection?.pos).toEqual({ row: 0, col: 7 });
+    expect(e.selection?.pos).toEqual({ row: 0, col: cab.col });
   });
 
   it('clears when the block is removed or changed, and comes back with undo only if reselected', async () => {

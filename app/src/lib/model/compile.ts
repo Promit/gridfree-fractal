@@ -3,8 +3,10 @@
 //
 // Placement is stable: a block stays in its current cell unless an input now sits at or right of
 // it, so a small edit costs a few writes rather than a re-layout of the whole preset. When that
-// does not fit, spare columns are squeezed out to make room, moving as few blocks as it can; every
-// block keeps its row and its order. A block added beside another whose column is full on that side
+// pushes blocks along, or does not fit at all, squeezing spare columns out instead is tried too, and
+// whichever moves fewer blocks wins (pushing, on a tie): an insert after a block with spare columns
+// before it moves that block left rather than everything after it right. Every block keeps its row
+// and its order. A block added beside another whose column is full on that side
 // gets a new row right beside it: the rows from that block to the nearest free row slide one row over,
 // whole, to open it. A block dropped just off the grid (above the top row or below the bottom one) gets
 // a new edge row the same way. The preset is never re-arranged into some other shape: an edit that
@@ -28,6 +30,9 @@ export interface CompileOptions {
   prev?: Grid;
   /** Placement hints for blocks that have no position yet. */
   hints?: Map<number, Hint>;
+  /** Only push blocks along to make room, never squeeze spare columns while pushing fits: for moves
+   *  that place blocks exactly, where anything else moving would be a surprise. */
+  pushOnly?: boolean;
 }
 
 const key = (row: number, col: number) => `${row},${col}`;
@@ -187,7 +192,8 @@ function route(chain: Chain, pos: Map<number, GridPos>, rows: number, prev: Grid
  * Cells that keep every block on its row and in its order there: lines stay lines. A block stays in
  * its cell unless an input, or the block before it on its row, now needs it further right; then it
  * moves right along its row and pushes what follows it there. Blocks in columns `squeeze` = [from,
- * until) also move left as far as that allows, squeezing out spare columns there (null: none do).
+ * until) also move left, as far as what follows them needs, squeezing out spare columns there (null:
+ * none do).
  *
  * A block not placed yet joins the order of the row its hint is on when it is wired to a block on
  * that row (an insert into that line). Otherwise (a block in parallel) it pushes nothing: it only
@@ -223,17 +229,29 @@ function lineHints(chain: Chain, hintOf: (id: number) => Hint | undefined, squee
   const users = new Map<number, number[]>([...at.keys()].map((id) => [id, []]));
   for (const [id, ps] of after) for (const p of ps) users.get(p)!.push(id);
   const ready = [...left].filter(([, n]) => n === 0).map(([id]) => id);
+  const order: number[] = [];
+  const slides = (s: Spot) => squeeze !== null && (s.fresh || (s.col >= squeeze[0] && s.col < squeeze[1]));
   while (ready.length) {
     const id = ready.pop()!;
+    order.push(id);
     const s = at.get(id)!;
     const lo = Math.max(0, ...after.get(id)!.map((p) => col.get(p)! + 1));
-    const slides = squeeze !== null && (s.fresh || (s.col >= squeeze[0] && s.col < squeeze[1]));
-    col.set(id, slides ? lo : Math.max(lo, s.col));
+    col.set(id, slides(s) ? lo : Math.max(lo, s.col));
     for (const u of users.get(id)!) {
       left.set(u, left.get(u)! - 1);
       if (left.get(u) === 0) ready.push(u);
     }
   }
+  // A block that slides goes only as far left as what follows it needs, not all the way: back where it
+  // was (or its hint) if that still fits, else just left of the first block after it. Last first, so
+  // what follows is settled.
+  if (squeeze !== null)
+    for (const id of [...order].reverse()) {
+      const s = at.get(id)!;
+      if (!slides(s)) continue;
+      const hi = Math.min(Infinity, ...users.get(id)!.map((u) => col.get(u)! - 1));
+      col.set(id, Math.max(col.get(id)!, Math.min(s.col, hi)));
+    }
   if (col.size !== at.size) return null;
   return new Map([...at].map(([id, s]) => [id, { row: s.row, col: col.get(id)!, dir: hintOf(id)?.dir }]));
 }
@@ -346,10 +364,11 @@ export function compileGrid(chain: Chain, input: CompileOptions): CompileResult 
   // a new block that can't join its line's order (its hint is behind something it feeds) just finds room
   const lines = (squeeze: [number, number] | null) => lineHints(chain, given, squeeze) ?? lineHints(chain, given, squeeze, false);
   const stable = attempt(lines(null));
-  if (stable?.ok) return done(stable, 'stable');
+  if (stable?.ok && (!stable.moved.length || opts.pushOnly)) return done(stable, 'stable');
 
-  // Doesn't fit as it is: squeeze out spare columns, moving as few blocks as possible. Try every
-  // run of columns to squeeze, and keep the one that moves the fewest blocks.
+  // Pushes blocks along, or doesn't fit as it is: squeeze out spare columns instead, moving as few
+  // blocks as possible. Try every run of columns to squeeze, and keep the one that moves the fewest
+  // blocks, if that is fewer than pushing does.
   let best: { cells: GridCell[]; moved: number[] } | null = null;
   const edges = [...new Set([...current.values()].map((p) => p.col))].sort((a, b) => a - b);
   edges.push(cols);
@@ -358,6 +377,7 @@ export function compileGrid(chain: Chain, input: CompileOptions): CompileResult 
       const r = attempt(lines([edges[i], edges[j]]));
       if (r?.ok && (!best || r.moved.length < best.moved.length)) best = r;
     }
-  if (best) return done(best, 'compact');
+  if (best && (!stable?.ok || best.moved.length < stable.moved.length)) return done(best, 'compact');
+  if (stable?.ok) return done(stable, 'stable');
   return { ok: false, error: `${stable?.error ?? 'The new blocks contradict the wiring'} (grid is ${rows}×${cols})` };
 }

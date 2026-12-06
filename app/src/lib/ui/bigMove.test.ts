@@ -51,15 +51,18 @@ describe('big moves', () => {
     };
     expect(add('Compressor 1', 'Drive 1', 'Chorus 1')).toBeNull(); // into a spare column
     expect(add('Chorus 1', 'Drive 1', 'Flanger 1')).toBeNull(); // the other one
-    expect(add('Input 1', 'Compressor 1', 'Phaser 1')?.short).toBe('moves 6 blocks'); // Compressor 1 on to the Amps
+    const big = add('Input 1', 'Compressor 1', 'Phaser 1'); // no spare column left before them: Compressor 1 on to the Amps
+    expect(big?.short).toBe('moves 6 blocks');
+    expect(big?.how).toMatch(/^pushes 6 blocks \(.*\) right$/);
   });
 
-  it('an insert between Cab and Parametric EQ pushes the EQ and Output right (Shunts)', () => {
+  it('an insert between Cab and Parametric EQ moves Cab 1 left into a spare column, not the EQ and Output right (Shunts)', () => {
     const g: Grid = MOCK_PRESETS.find((m) => m.id === 'slots')!.grid();
     const e = insertOnEdge(gridToChain(g, catalog), { from: info('Cab 1').effectId, to: info('Parametric EQ 1').effectId }, info('Chorus 1'));
     const r = compileGrid(e.chain, { rows: g.rows, cols: g.cols, model: g.model, name: g.name, prev: g, hints: e.hints });
     if (!r.ok) throw new Error(r.error);
-    expect(bigMove(r, g, (id) => catalog.find((b) => b.effectId === id)!.name, false)?.how).toBe('pushes Parametric EQ 1 and Output 1 right');
+    expect(r.moved).toEqual([info('Cab 1').effectId]);
+    expect(bigMove(r, g, nameOf, false)).toBeNull();
   });
 
   it('a drop is big whenever a block other than the dropped one moves, whatever made the room', () => {

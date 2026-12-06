@@ -134,7 +134,7 @@ function closeOneColumn(chain: Chain, slots: Gap[], grid: Grid): { ok: true; gri
   for (const [direction, starts, dir] of ways) {
     const run = movingRun(chain, pos, [...starts], dir);
     const blocks = chain.blocks.map((b) => (b.pos && run.has(b.id) ? { ...b, pos: { row: b.pos.row, col: b.pos.col + dir } } : b));
-    const res = compileGrid({ blocks, edges: chain.edges }, { rows: grid.rows, cols: grid.cols, model: grid.model, name: grid.name, prev: grid });
+    const res = compileGrid({ blocks, edges: chain.edges }, { rows: grid.rows, cols: grid.cols, model: grid.model, name: grid.name, prev: grid, pushOnly: true });
     if (!res.ok) {
       lastError = res.error;
       continue;

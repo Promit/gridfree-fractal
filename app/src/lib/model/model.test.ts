@@ -158,15 +158,14 @@ describe('compile + diff', () => {
     expect(edgeNames(res.ok ? res.grid : fm9)).toContain('Compressor 1>Amp 1');
   });
 
-  it('inserting between adjacent blocks shifts only what has to move', () => {
+  it('inserting between adjacent blocks moves the fewest blocks: the Amp left into spare columns, not the rest right', () => {
     const chain = gridToChain(fm9, catalog);
     const edit = insertOnEdge(chain, { from: 58, to: 62 }, info('Reverb 1')); // Amp → Cab are adjacent
     const { res } = roundTrip(fm9, edit);
     if (!res.ok) throw new Error();
     const names = res.moved.map(nameOf);
-    expect(names).toContain('Cab 1');
-    expect(names).not.toContain('Amp 1');
-    expect(names).not.toContain('Input 1');
+    expect(names).toEqual(['Amp 1']);
+    expect(res.strategy).toBe('compact');
   });
 
   it('branches above and below, and parallel blocks, round-trip through the device rules', () => {

@@ -128,7 +128,7 @@ export function planMove(chain: Chain, grid: Grid, id: number, target: MoveTarge
       const other = (n: number) => (n === id ? y : n === y ? id : n);
       const blocks = chain.blocks.map((b) => (b.id === id ? { ...b, pos: there } : b.id === y ? { ...b, pos: here } : b));
       const edges = chain.edges.map((e) => ({ from: other(e.from), to: other(e.to) }));
-      return finish(compileGrid({ blocks, edges }, opts), `Swap ${x.name} and ${name(y)}`, [], [
+      return finish(compileGrid({ blocks, edges }, { ...opts, pushOnly: true }), `Swap ${x.name} and ${name(y)}`, [], [
         [id, there],
         [y, here]
       ]);
@@ -144,7 +144,7 @@ export function planMove(chain: Chain, grid: Grid, id: number, target: MoveTarge
     const edges = chain.edges.filter((e) => !dropped.includes(e));
     const edgeRow = p.row < 0 ? 'a new top row' : p.row >= grid.rows ? 'a new bottom row' : null;
     const label = `Move ${x.name} ${edgeRow ? `to ${edgeRow}, column ${p.col + 1}` : `to r${p.row + 1}c${p.col + 1}`}` + (dropped.length ? ` (drops ${dropped.map((e) => `${name(e.from)} → ${name(e.to)}`).join(', ')})` : '');
-    return finish(compileGrid({ blocks, edges }, opts), label, dropped, [[id, p]]);
+    return finish(compileGrid({ blocks, edges }, { ...opts, pushOnly: true }), label, dropped, [[id, p]]);
   } catch (e) {
     return fail((e as Error).message);
   }

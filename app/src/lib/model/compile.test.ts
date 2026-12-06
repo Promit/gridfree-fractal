@@ -193,6 +193,8 @@ describe('compile keeps the preset’s shape', () => {
     const [drv, x, y] = [info('Drive 1'), info('Chorus 1'), info('Flanger 1')].map((b) => b.effectId);
     const after = expectShapeKept(grid, insertAfter(c, drv, info('Chorus 1')));
     if (!after.ok) throw new Error(after.error);
+    // Drive steps left into the spare columns before it, rather than both Amps (and on) stepping right
+    expect(after.moved).toEqual([drv]);
     const ca = chainOf(after.grid);
     expect(ca.edges.filter((e) => e.from === drv).map((e) => e.to)).toEqual([x]);
     expect(ca.edges.filter((e) => e.from === x).map((e) => e.to).sort()).toEqual([info('Amp 1').effectId, info('Amp 2').effectId].sort());
