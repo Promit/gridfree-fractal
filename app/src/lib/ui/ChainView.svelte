@@ -910,22 +910,23 @@
     border: 3px solid var(--bg);
     cursor: crosshair;
   }
-  /* a grab area well beyond the dot, reaching out over the wire more than into the tile, so the
-     pointer doesn't slip off onto the wire's own hover */
+  /* a grab area a little beyond the dot, reaching out over the wire more than into the tile, so the
+     pointer doesn't slip off onto the wire's own hover. Kept tight along the side, where the dashed
+     add bar runs past the dot. */
   .port::before {
     content: '';
     position: absolute;
-    top: -11px;
-    bottom: -11px;
+    top: -4px;
+    bottom: -4px;
     border-radius: 50%;
   }
   .port.in::before {
-    left: -16px;
-    right: -6px;
+    left: -9px;
+    right: -3px;
   }
   .port.out::before {
-    left: -6px;
-    right: -16px;
+    left: -3px;
+    right: -9px;
   }
   .port:hover {
     transform: scale(1.25);
@@ -948,16 +949,16 @@
     bottom: -10px;
   }
   .vertical .port::before {
-    left: -11px;
-    right: -11px;
+    left: -4px;
+    right: -4px;
   }
   .vertical .port.in::before {
-    top: -16px;
-    bottom: -6px;
+    top: -9px;
+    bottom: -3px;
   }
   .vertical .port.out::before {
-    top: -6px;
-    bottom: -16px;
+    top: -3px;
+    bottom: -9px;
   }
   /* a finger: bigger ports with a bigger grab area, and a drag from them (or from the selected block)
      is the editor's, not a scroll */
