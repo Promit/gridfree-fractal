@@ -9,7 +9,7 @@
   import { computeLayout } from './lib/model/layout';
   import { compileGrid } from './lib/model/compile';
   import { diffGrids } from './lib/model/diff';
-  import { branchFromEdge, connectAll, insertAfter, insertBefore, insertOnEdge, parallelTo, removeBlock, removeEdge, replaceBlock, seedChain } from './lib/model/ops';
+  import { branchFromEdge, connectAll, insertAfter, insertBefore, parallelTo, removeBlock, removeEdge, replaceBlock, seedChain } from './lib/model/ops';
   import { needsPicker, type ChainAction } from './lib/ui/actions';
   import { bigDrop, bigMove, listNames, type BigMove } from './lib/ui/bigMove';
   import type { ChainEdit } from './lib/model/ops';
@@ -188,7 +188,6 @@
 
   /** The edit an add-a-block action makes, once the block is chosen. */
   function editFor(a: ChainAction, chain: Chain, b: BlockInfo): ChainEdit | null {
-    if (a.kind === 'insert') return insertOnEdge(chain, a.edge, b);
     if (a.kind === 'branch') return branchFromEdge(chain, a.edge, b, a.dir);
     if (a.kind === 'parallel') return parallelTo(chain, a.block, b, a.dir);
     if (a.kind === 'before') return insertBefore(chain, a.block, b);
@@ -333,8 +332,6 @@
   const andAll = (names: string[] | undefined, verb: string) => (names && names.length > 1 ? `, ${verb} ${listNames(names)}` : '');
   const pickerTitle = (a: ChainAction) => {
     switch (a.kind) {
-      case 'insert':
-        return `Insert between ${nameOf(a.edge.from)} and ${nameOf(a.edge.to)}`;
       case 'branch':
         return `New branch ${side(a.dir)} ${nameOf(a.edge.from)} → ${nameOf(a.edge.to)}`;
       case 'parallel':
@@ -558,9 +555,9 @@
   <footer>
     {#if touch}
       Tap a block for its tools: a dashed bar on each side adds a block there. Then drag it to move it (dashed targets
-      show where it can go) or drag a dot on its edge onto another block to connect them. Tap a connection to <b>+</b> insert, branch or <b>×</b> disconnect. Pinch to zoom.
+      show where it can go) or drag a dot on its edge onto another block to connect them. Tap a connection to branch from it or <b>×</b> disconnect it. Pinch to zoom.
     {:else}
-    Hover a connection: <b>+</b> insert · <b>{vertical ? '← →' : '↑ ↓'}</b> branch · <b>×</b> disconnect. Hover a block: the <b>dashed bar</b> on a side adds a block there (before or after takes over all its connections on that side) · <b>⇄</b> or <b>double-click</b> changes it to another block · <b>×</b> removes it · drag a dot on its {vertical ? 'top or bottom' : 'left or right'} edge onto another block to connect · <b>drag the block</b> to move it (dashed targets show where it can go; Esc cancels). Ctrl+Z undoes. Ctrl+scroll or Ctrl +/− zooms; Ctrl+0 fits.
+    Hover a connection: <b>{vertical ? '← →' : '↑ ↓'}</b> branch · <b>×</b> disconnect. Hover a block: the <b>dashed bar</b> on a side adds a block there (before or after takes over all its connections on that side) · <b>⇄</b> or <b>double-click</b> changes it to another block · <b>×</b> removes it · drag a dot on its {vertical ? 'top or bottom' : 'left or right'} edge onto another block to connect · <b>drag the block</b> to move it (dashed targets show where it can go; Esc cancels). Ctrl+Z undoes. Ctrl+scroll or Ctrl +/− zooms; Ctrl+0 fits.
     {/if}
   </footer>
 </div>

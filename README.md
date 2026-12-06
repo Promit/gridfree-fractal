@@ -45,7 +45,7 @@ and shows its progress: a click mid-batch could otherwise start another edit on 
 
 Hovering a block shows a dashed bar on each side, drawn like a drop target, and a click on one adds a block
 there. The bars before and after take over all of the block's connections on that side, however many: after a
-block that feeds two others, the new block feeds both. The + on a connection inserts on that one connection only.
+block that feeds two others, the new block feeds both. A connection's own tools branch from it or remove it.
 Above and below add a block in parallel. A side that can't take a block shows no bar.
 
 An add that moves two or more blocks, or a drop that moves any block but the one dropped, shows in **yellow**:
@@ -72,7 +72,7 @@ With a finger there is no hover, so taps do what hovering does with a mouse:
   changes or removes it, and its connection dots appear. Drag a dot to another block to connect them.
 - **Drag a selected block** to move it. Dragging an unselected block scrolls the view instead, as does a second
   finger, which cancels a drag in progress.
-- **Tap a connection** for insert, branch and disconnect.
+- **Tap a connection** to branch from it or disconnect it.
 - **Pinch** to zoom. The +/− buttons and the block menu are sized for fingers.
 
 Below 900 px the device grid and the writes move into a panel that **Grid & writes** opens over the lower part of
@@ -117,7 +117,7 @@ tests and snapshots the block catalog from a running ForgeFX.
 | Step | File | What |
 |---|---|---|
 | grid → chain | `chain.ts` | Follows cables through shunts so only block→block edges remain. |
-| chain → view | `layout.ts` | The grid with what holds no block squeezed out: x is the block's column counting only columns with blocks in them, y its row counting only rows with blocks. Shunts are not drawn, so a connection through spare columns is one plain wire, and an insert on it uses a spare column if there is one. A wire that would run behind a block bends through the gap between rows. |
+| chain → view | `layout.ts` | The grid with what holds no block squeezed out: x is the block's column counting only columns with blocks in them, y its row counting only rows with blocks. Shunts are not drawn, so a connection through spare columns is one plain wire, and a block dropped on it uses a spare column if there is one. A wire that would run behind a block bends through the gap between rows. |
 | edit | `ops.ts` | Insert on a connection, branch up/down, add a block in parallel above/below, insert before/after, remove (bridges the gap only where no other path carries the signal), connect, disconnect. |
 | chain → grid | `compile.ts` | Stable placement: blocks stay put unless an input pushes them right, and new blocks go where they were added. Long connections get shunt runs, which are shared only when their source or their destination is the same. When an edit pushes blocks along, or doesn't fit, squeezing out spare columns is tried as well, and whichever moves fewer blocks wins: an insert after a block with spare columns before it moves that block left a column rather than everything after it right. A squeezed block moves only as far as the room needs. A block added beside one whose column is full on that side, up to the edge (a shunt counts: it carries another line), gets a new row right beside that block: its row, and any rows past it up to the nearest free one, slide one row away, so every line keeps its blocks and their order and the line on the other side stays put. A block dropped above the top row or below the bottom one gets a new edge row the same way. Anything that still doesn't fit is refused, never re-arranged. |
 | grid → writes | `diff.ts` | Clears, then places, then cables, and only for what changed. Each batch is read back and checked against the plan (✓ in the Writes panel). |

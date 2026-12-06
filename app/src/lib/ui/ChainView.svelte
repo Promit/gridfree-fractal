@@ -48,7 +48,7 @@
   const BW = 152; // block tile
   const BH = 88;
   const PAD = 48;
-  const F = $derived(vertical ? 132 : 196); // flow pitch
+  const F = $derived(vertical ? 172 : 236); // flow pitch: room between tiles for their side bars and the wire's tools
   const L = $derived(vertical ? 184 : 124); // lane pitch
   const K = $derived((F - (vertical ? BH : BW)) / 2); // half the gap between two tiles along the flow: lane changes curve inside it
   const fpos = (x: number) => PAD + x * F + F / 2;
@@ -555,10 +555,8 @@
     {@const e = layout.edges[hoverEdge]}
     {@const edge = { from: e.from, to: e.to }}
     {@const up: ChainAction = { kind: 'branch', edge, dir: -1 }}
-    {@const ins: ChainAction = { kind: 'insert', edge }}
     {@const down: ChainAction = { kind: 'branch', edge, dir: 1 }}
     {@const fUp = canAdd(up)}
-    {@const fIns = canAdd(ins)}
     {@const fDown = canAdd(down)}
     {@const p = at(...e.mid)}
     <!-- for a finger, full size whatever the zoom -->
@@ -573,7 +571,6 @@
       onmouseleave={() => !touch && leaveEdge()}
     >
       {#if fUp}<button class="h" class:big={fUp.big} title={fUp.big?.tip ?? `Add a parallel branch ${sideWord(-1)}`} aria-label="Add a parallel branch {sideWord(-1)}" onclick={(ev) => act(up, ev)}>{vertical ? '←' : '↑'}</button>{/if}
-      {#if fIns}<button class="h insert" class:big={fIns.big} title={fIns.big?.tip ?? 'Insert a block here'} aria-label="Insert a block here" onclick={(ev) => act(ins, ev)}>+</button>{/if}
       {#if fDown}<button class="h" class:big={fDown.big} title={fDown.big?.tip ?? `Add a parallel branch ${sideWord(1)}`} aria-label="Add a parallel branch {sideWord(1)}" onclick={(ev) => act(down, ev)}>{vertical ? '→' : '↓'}</button>{/if}
       <button class="h cut" title="Remove this connection" aria-label="Remove this connection" onclick={(ev) => act({ kind: 'disconnect', edge }, ev)}>×</button>
     </div>
@@ -1073,9 +1070,6 @@
     position: absolute;
     inset: -14px;
     z-index: -1;
-  }
-  .h.insert {
-    font-size: 17px;
   }
   .h.cut {
     border-color: var(--danger);
