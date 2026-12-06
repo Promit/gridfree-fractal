@@ -229,13 +229,31 @@ describe('compile: room beside the top and bottom rows', () => {
     expect(at(res.grid, 'Delay 1')).toEqual([2, 1]);
   });
 
-  it('goes past a stack of blocks that reaches the edge, on the side asked for', () => {
-    // Drive above the Amp on row 1, the Amp on row 2: "above the Amp" lands above the Drive, on a new top row
+  it('opens the new row right beside the block when its side is full up to the edge', () => {
+    // Drive above the Amp on row 1, the Amp on row 2: "above the Amp" opens a row between them, and only
+    // the Amp's line slides (down, to the free row 3); the Drive stays put
     const grid = lineOn(1, cell('Drive 1', 0, 1, [1]));
     grid.cells.find((c) => c.name === 'Output 1')!.fromRows = [0, 1];
     const res = expectShapeKept(grid, parallelTo(chainOf(grid), AMP, info('Cab 1'), -1));
     expect(res.ok && res.strategy).toBe('slide');
-    if (res.ok) expect([at(res.grid, 'Cab 1'), at(res.grid, 'Drive 1'), at(res.grid, 'Amp 1')]).toEqual([[0, 1], [1, 1], [2, 1]]);
+    if (!res.ok) return;
+    expect([at(res.grid, 'Drive 1'), at(res.grid, 'Cab 1'), at(res.grid, 'Amp 1')]).toEqual([[0, 1], [1, 1], [2, 1]]);
+    expect(res.moved.map(nameOf).sort()).toEqual(['Amp 1', 'Input 1', 'Output 1']);
+  });
+
+  it('slides only the line of the block it is beside (Killing (D): above the Amp)', () => {
+    // Input → … → Send on row 1, Return → Amp → … → Output on row 2. Above the Amp is the Pitch, and
+    // above that the edge: the Return line slides down a row, and the Input line stays where it is
+    const grid = MOCK_PRESETS.find((m) => m.id === 'killing')!.grid();
+    const chain = chainOf(grid);
+    const amp = chain.blocks.find((b) => b.name.startsWith('Amp'))!;
+    const res = expectShapeKept(grid, parallelTo(chain, amp.id, info('Cab 2'), -1));
+    expect([res.ok && res.strategy, res.ok && res.slid]).toEqual(['slide', 1]);
+    if (!res.ok) return;
+    const row = (id: number) => res.grid.cells.find((c) => !c.isShunt && c.effectId === id)!.row;
+    expect(row(info('Cab 2').effectId)).toBe(1);
+    for (const b of chain.blocks) expect(row(b.id), b.name).toBe(b.pos!.row === 0 ? 0 : 2);
+    expect(res.moved.sort()).toEqual(chain.blocks.filter((b) => b.pos!.row === 1).map((b) => b.id).sort());
   });
 
   it('refuses when every row has a block on it', () => {
