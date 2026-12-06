@@ -1,8 +1,8 @@
 // Editor state: the current device, its grid, the derived chain + layout, and edit application.
 import type { BlockInfo, Grid, WriteOp } from './model/types';
-import { gridToChain } from './model/chain';
+import { blockName, gridToChain } from './model/chain';
 import { computeLayout } from './model/layout';
-import { compileGrid } from './model/compile';
+import { compileOn, type Strategy } from './model/compile';
 import { diffGrids, gridSignature } from './model/diff';
 import type { ChainEdit } from './model/ops';
 import { ForgeFxDevice, type Device, type PresetRef } from './device/device';
@@ -45,7 +45,7 @@ export class Editor {
   unlockedPreset = $state<number | null>(null);
 
   chain = $derived(this.grid ? gridToChain(this.grid, this.catalog) : null);
-  /** The chain plus its empty slots (spare grid columns inside it), which the view draws too. */
+  /** Where each block and wire goes on screen. */
   layout = $derived(this.chain ? computeLayout(this.chain) : null);
   canEdit = $derived(this.device?.kind === 'mock' || (this.unlockedPreset !== null && this.preset?.number === this.unlockedPreset));
 
@@ -109,28 +109,28 @@ export class Editor {
   }
 
   /** Compile an edited chain to the grid, write the difference, then read back and verify. True when it all landed. */
+  /** Compile an edit onto the grid and write it, with undo. */
   async apply(edit: ChainEdit): Promise<boolean> {
     const before = this.grid;
     if (!before) return false;
-    const compiled = compileGrid(edit.chain, { rows: before.rows, cols: before.cols, model: before.model, name: before.name, prev: before, hints: edit.hints });
+    const compiled = compileOn(before, edit.chain, { hints: edit.hints });
     if (!compiled.ok) {
       this.error = `${edit.label}: ${compiled.error}`;
       return false;
     }
-    const nameOf = (id: number) => this.chain?.blocks.find((b) => b.id === id)?.name ?? `#${id}`;
-    if (!(await this.#write(edit.label, compiled.grid, { strategy: compiled.strategy, moved: compiled.moved.map(nameOf) }))) return false;
-    this.undoStack = [...this.undoStack, { label: edit.label, grid: before }].slice(-30);
-    return true;
+    return this.applyGrid(edit.label, compiled.grid, compiled.moved, compiled.strategy);
   }
 
-  /** Write a grid worked out elsewhere (closing a slot), with undo like any edit. */
-  async applyGrid(label: string, target: Grid, moved: number[]) {
+  /** Write a grid worked out already (an edit compiled to see what it moves, a drop, clearing the
+   *  grid), with undo like any edit. */
+  async applyGrid(label: string, target: Grid, moved: number[], strategy?: Strategy): Promise<boolean> {
     const before = this.grid;
-    if (!before) return;
-    const nameOf = (id: number) => this.chain?.blocks.find((b) => b.id === id)?.name ?? `#${id}`;
-    if (await this.#write(label, target, { moved: moved.map(nameOf) })) {
-      this.undoStack = [...this.undoStack, { label, grid: before }].slice(-30);
-    }
+    if (!before) return false;
+    const chain = this.chain;
+    const name = (id: number) => (chain ? blockName(chain, id) : `#${id}`);
+    if (!(await this.#write(label, target, { strategy, moved: moved.map(name) }))) return false;
+    this.undoStack = [...this.undoStack, { label, grid: before }].slice(-30);
+    return true;
   }
 
   undoStack = $state<{ label: string; grid: Grid }[]>([]);

@@ -12,13 +12,16 @@
 // a new edge row the same way. The preset is never re-arranged into some other shape: an edit that
 // still does not fit is refused.
 import type { Chain, Edge, Grid, GridCell, GridPos } from './types';
-import { SHUNT_BASE } from './types';
+import { SHUNT_BASE, cellKey as key } from './types';
 import { gridToChain, preds, reaches, topoOrder } from './chain';
-import type { Hint } from './ops';
+import { centreCell, type Hint } from './ops';
+
+/** How room was made: blocks pushed along their rows, squeezed into spare columns, or rows slid over. */
+export type Strategy = 'stable' | 'compact' | 'slide';
 
 export type CompileResult =
   /** `slid`: with strategy 'slide', which way the rows moved (+1 down, -1 up). */
-  | { ok: true; grid: Grid; moved: number[]; strategy: 'stable' | 'compact' | 'slide'; slid?: -1 | 1 }
+  | { ok: true; grid: Grid; moved: number[]; strategy: Strategy; slid?: -1 | 1 }
   | { ok: false; error: string };
 
 export interface CompileOptions {
@@ -35,11 +38,9 @@ export interface CompileOptions {
   pushOnly?: boolean;
 }
 
-const key = (row: number, col: number) => `${row},${col}`;
-
 type Placement = { ok: true; pos: Map<number, GridPos> } | { ok: false; error: string };
 
-function placeBlocks(chain: Chain, rows: number, cols: number, hintOf: (id: number) => Hint | undefined, defaultRow: number, reserved = new Set<string>()): Placement {
+function placeBlocks(chain: Chain, rows: number, cols: number, hintOf: (id: number) => Hint | undefined, defaultRow: number, reserved: Set<string>): Placement {
   const order = topoOrder(chain, (id) => {
     const h = hintOf(id);
     return h ? h.col * 100 + h.row : 99999;
@@ -53,6 +54,8 @@ function placeBlocks(chain: Chain, rows: number, cols: number, hintOf: (id: numb
     let col = Math.max(minCol, h?.col ?? minCol);
     const wantRow = Math.min(rows - 1, Math.max(0, h?.row ?? (ps.length ? pos.get(ps[0])!.row : defaultRow)));
     const dir = h?.dir ?? 1;
+    // a cell kept for a block already on the grid is not for a new block
+    const isNew = !chain.blocks.find((b) => b.id === id)?.pos;
     let placed = false;
     for (; col < cols && !placed; col++) {
       for (let k = 0; k < rows * 2 && !placed; k++) {
@@ -60,8 +63,7 @@ function placeBlocks(chain: Chain, rows: number, cols: number, hintOf: (id: numb
         const off = k === 0 ? 0 : Math.ceil(k / 2) * (k % 2 === 1 ? dir : -dir);
         const row = wantRow + off;
         if (row < 0 || row >= rows || taken.has(key(row, col))) continue;
-        // a cell kept for a block already on the grid is not for a new block
-        if (reserved.has(key(row, col)) && !chain.blocks.find((b) => b.id === id)?.pos) continue;
+        if (isNew && reserved.has(key(row, col))) continue;
         taken.add(key(row, col));
         pos.set(id, { row, col });
         placed = true;
@@ -145,9 +147,8 @@ function routeOnce(chain: Chain, pos: Map<number, GridPos>, rows: number, prev: 
   }
 
   // shunt ids: keep the id a shunt already has in that cell, give new shunts the lowest free ids
-  const shuntOwner = shuntEdges;
   const usedIds = new Set<number>();
-  for (const k of shuntOwner.keys()) if (prevShunt.has(k)) usedIds.add(prevShunt.get(k)!);
+  for (const k of shuntEdges.keys()) if (prevShunt.has(k)) usedIds.add(prevShunt.get(k)!);
   let next = SHUNT_BASE;
   const nextId = () => {
     while (usedIds.has(next)) next++;
@@ -158,9 +159,9 @@ function routeOnce(chain: Chain, pos: Map<number, GridPos>, rows: number, prev: 
   const names = new Map(chain.blocks.map((b) => [b.id, b.name]));
   const cells: GridCell[] = [];
   for (const [id, p] of pos) cells.push({ row: p.row, col: p.col, effectId: id, name: names.get(id) ?? `#${id}`, isShunt: false, fromRows: [] });
-  for (const k of shuntOwner.keys()) {
+  for (const k of shuntEdges.keys()) {
     const [row, col] = k.split(',').map(Number);
-    const id = prevShunt.has(k) && usedIds.has(prevShunt.get(k)!) ? prevShunt.get(k)! : nextId();
+    const id = prevShunt.get(k) ?? nextId();
     cells.push({ row, col, effectId: id, name: 'Shunt', isShunt: true, fromRows: [] });
   }
   for (const c of cells) c.fromRows = [...(fromRows.get(key(c.row, c.col)) ?? [])].sort((x, y) => x - y);
@@ -279,14 +280,14 @@ function sideHints(chain: Chain, opts: CompileOptions): { hints?: Map<number, Hi
   const hints = new Map(
     [...opts.hints].map(([id, h]) => {
       if (placed.has(id) || !h.dir || !onGrid(h.row)) return [id, h];
-      const step = Math.sign(h.dir) as 1 | -1;
+      const step = h.dir;
       let row = h.row;
       while (onGrid(row) && taken.has(key(row, h.col))) row += step;
       // full to the edge: take the row of the block it is beside (the one before the hinted row), whose
       // line slides away to make room
       const at = h.row - step;
       if (!onGrid(row) && onGrid(at)) {
-        open.set(id, { at, by: (-step) as 1 | -1 });
+        open.set(id, { at, by: -step as 1 | -1 });
         return [id, { ...h, row: at }];
       }
       return [id, { ...h, row }];
@@ -338,8 +339,8 @@ export function compileGrid(chain: Chain, input: CompileOptions): CompileResult 
   const slid = slideRows(chain, opts, side.open);
   if (slid) return slid;
   const { rows, cols } = opts;
-  // the row a block goes on when nothing says where: the default line (row 3 on a 6-row grid, row 2 on a 4-row one)
-  const defaultRow = rows === 6 ? 2 : 1;
+  // the row a block goes on when nothing says where: the middle (row 3 on a 6-row grid, row 2 on a 4-row one)
+  const defaultRow = centreCell(rows, cols).row;
   const current = new Map(chain.blocks.filter((b) => b.pos).map((b) => [b.id, b.pos!]));
   const given = (id: number) => current.get(id) ?? opts.hints?.get(id);
 
@@ -381,3 +382,7 @@ export function compileGrid(chain: Chain, input: CompileOptions): CompileResult 
   if (stable?.ok) return done(stable, 'stable');
   return { ok: false, error: `${stable?.error ?? 'The new blocks contradict the wiring'} (grid is ${rows}×${cols})` };
 }
+
+/** Compile `chain` onto the grid as it is now: same size and model, keeping its shunt ids. */
+export const compileOn = (grid: Grid, chain: Chain, extra: Partial<CompileOptions> = {}) =>
+  compileGrid(chain, { rows: grid.rows, cols: grid.cols, model: grid.model, name: grid.name, prev: grid, ...extra });

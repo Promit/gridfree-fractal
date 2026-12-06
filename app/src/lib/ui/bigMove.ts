@@ -4,6 +4,7 @@
 // block but the one dropped.
 import type { Grid } from '../model/types';
 import { diffGrids } from '../model/diff';
+import type { Strategy } from '../model/compile';
 
 /** "a", "a and b", "a, b and c". */
 export const listNames = (ns: string[]) => (ns.length < 2 ? ns.join('') : `${ns.slice(0, -1).join(', ')} and ${ns.at(-1)}`);
@@ -17,7 +18,7 @@ export interface BigMove {
   tip: string;
 }
 
-type Compiled = { strategy: 'stable' | 'compact' | 'slide'; slid?: -1 | 1; moved: number[]; grid: Grid };
+type Compiled = { strategy: Strategy; slid?: -1 | 1; moved: number[]; grid: Grid };
 
 /** Whether a compiled add is a big move, and what it moves: two blocks or more, however they make room. One
  *  block nudged along its row is not. `prev`: the grid before it. */
@@ -33,39 +34,52 @@ export function bigDrop(r: Compiled, prev: Grid, nameOf: (id: number) => string,
   return others.length ? describe(r, prev, others, nameOf, vertical) : null;
 }
 
+const WAYS = ['left', 'right', 'up', 'down'];
+
 /**
- * Which ways the blocks went, as the view shows it: "right", "left and right", "right and down". A grid
- * column is a step along the chain and a grid row a lane across it, so drawn turned (top to bottom), a
- * column further on is down and a row further down is to the right.
+ * Which way a block went, as the view shows it: "right", or "right and down". A grid column is a step
+ * along the chain and a grid row a lane across it, so drawn turned (top to bottom), a column further on
+ * is down and a row further down is to the right.
  */
-function ways(prev: Grid, next: Grid, ids: number[], vertical: boolean): string {
+function way(prev: Map<number, { row: number; col: number }>, next: Map<number, { row: number; col: number }>, id: number, vertical: boolean): string {
+  const a = prev.get(id);
+  const b = next.get(id);
+  if (!a || !b) return '';
+  const went = new Set<string>();
+  const along = Math.sign(b.col - a.col);
+  const across = Math.sign(b.row - a.row);
+  if (along) went.add(vertical ? (along > 0 ? 'down' : 'up') : along > 0 ? 'right' : 'left');
+  if (across) went.add(vertical ? (across > 0 ? 'right' : 'left') : across > 0 ? 'down' : 'up');
+  return listNames(WAYS.filter((w) => went.has(w)));
+}
+
+/** "Amp 1 and Cab 1", or "6 blocks (Amp 1, Cab 1, Chorus 1 and 3 more)". */
+const who = (names: string[]) => (names.length <= 4 ? listNames(names) : `${names.length} blocks (${names.slice(0, 3).join(', ')} and ${names.length - 3} more)`);
+
+/** The blocks and which way each went: "Amp 1 and Cab 1 right", or when they went different ways,
+ *  "Cab 1 left and Amp 2 right", so each way is said of the blocks that went that way. */
+function whoWent(prev: Grid, next: Grid, ids: number[], nameOf: (id: number) => string, vertical: boolean): string {
   const at = (g: Grid) => new Map(g.cells.filter((c) => !c.isShunt).map((c) => [c.effectId, c]));
   const before = at(prev);
   const after = at(next);
-  const went = new Set<string>();
+  const groups = new Map<string, string[]>();
   for (const id of ids) {
-    const a = before.get(id);
-    const b = after.get(id);
-    if (!a || !b) continue;
-    const along = Math.sign(b.col - a.col);
-    const across = Math.sign(b.row - a.row);
-    if (along) went.add(vertical ? (along > 0 ? 'down' : 'up') : along > 0 ? 'right' : 'left');
-    if (across) went.add(vertical ? (across > 0 ? 'right' : 'left') : across > 0 ? 'down' : 'up');
+    const w = way(before, after, id, vertical);
+    groups.set(w, [...(groups.get(w) ?? []), nameOf(id)]);
   }
-  return listNames(['left', 'right', 'up', 'down'].filter((w) => went.has(w)));
+  const order = (w: string) => WAYS.indexOf(w.split(' ')[0]);
+  return listNames([...groups].sort(([a], [b]) => order(a) - order(b)).map(([w, names]) => `${who(names)} ${w}`.trim()));
 }
 
 function describe(r: Compiled, prev: Grid, others: number[], nameOf: (id: number) => string, vertical: boolean): BigMove {
-  const names = others.map(nameOf);
-  const who = names.length <= 4 ? listNames(names) : `${names.length} blocks (${names.slice(0, 3).join(', ')} and ${names.length - 3} more)`;
   let how: string;
   if (r.strategy === 'slide') {
     // a grid row is a lane across the chain: drawn turned, the lanes run left to right
     const way = r.slid === undefined ? '' : vertical ? (r.slid > 0 ? 'one lane right' : 'one lane left') : r.slid > 0 ? 'down a row' : 'up a row';
-    how = `slides ${who} ${way}`;
+    how = `slides ${who(others.map(nameOf))} ${way}`;
   } else {
-    const way = ways(prev, r.grid, others, vertical);
-    how = r.strategy === 'compact' ? `slides ${who} ${way} into spare columns` : `pushes ${who} ${way}`;
+    const went = whoWent(prev, r.grid, others, nameOf, vertical);
+    how = r.strategy === 'compact' ? `slides ${went} into spare columns` : `pushes ${went}`;
   }
   how = how.replace(/ {2,}/g, ' ').trim();
   const n = others.length === 1 ? '1 block' : `${others.length} blocks`;

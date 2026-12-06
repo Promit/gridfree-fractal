@@ -9,7 +9,6 @@ import { compileGrid } from './compile';
 import { applyOps, diffGrids, gridSignature } from './diff';
 import { insertAfter, insertBefore, insertOnEdge, removeBlock } from './ops';
 import { mulberry32, randomGrid } from './testing';
-import { findSlots } from './gaps';
 import { moveOptions, moveTargets, planMove, type MovePlan, type MoveTarget } from './move';
 import { MOCK_PRESETS } from '../presets';
 import catalogJson from '../data/fm9-blocks.json';
@@ -193,10 +192,8 @@ describe('move: what is on offer', () => {
   it('offers the free cells right above and below each block, its own included', () => {
     const beside = targets.filter((t) => t.kind === 'cell' && t.beside) as Extract<MoveTarget, { kind: 'cell' }>[];
     for (const t of beside) {
-      const b = chain.blocks.find((x) => x.id === t.beside!.block);
-      const s = findSlots(chain).find((x) => x.id === t.beside!.block);
-      if (b) expect(t.pos).toEqual({ row: b.pos!.row + t.beside!.dir, col: b.pos!.col });
-      else expect(t.pos.row === s!.pos.row + t.beside!.dir && t.pos.col >= s!.pos.col && t.pos.col < s!.pos.col + s!.count).toBe(true);
+      const b = chain.blocks.find((x) => x.id === t.beside!.block)!;
+      expect(t.pos).toEqual({ row: b.pos!.row + t.beside!.dir, col: b.pos!.col });
     }
     expect(beside.some((t) => t.beside!.block === DRV && t.beside!.dir === -1)).toBe(true);
   });

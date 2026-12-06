@@ -1,10 +1,12 @@
 <script lang="ts">
   import type { Layout } from '../model/layout';
   import type { BlockInfo, Chain, Edge } from '../model/types';
-  import type { ChainAction } from './actions';
+  import { describeAdd, sideWord as sideOf, type ChainAction } from './actions';
   import { familyColor } from './families';
   import type { MovePlan, MoveTarget } from '../model/move';
-  import { listNames, type BigMove } from './bigMove';
+  import type { BigMove } from './bigMove';
+  import { BH, BW, geometry } from './chainGeometry';
+  import { onDestroy } from 'svelte';
   import { feedbackLinks } from '../model/feedback';
   import { connectable } from '../model/chain';
 
@@ -16,10 +18,10 @@
     highlight?: number | null;
     /** A block that is not there yet: drawn as a dashed placeholder where it will go. */
     ghost?: number | null;
-    /** The placeholder's add only fits by moving other blocks out of the way: drawn yellow, like its button. */
+    /** The placeholder's add only fits by moving other blocks out of the way: drawn yellow, like the bar that opened the picker. */
     ghostBig?: BigMove | null;
-    /** Whether an add-a-block action fits on the device grid (null: no, and its button is hidden), and
-     *  whether only by moving other blocks out of the way (`big`: its button is yellow, with a tip). */
+    /** Whether an add-a-block action (or a connection) fits on the device grid (null: no, and it isn't
+     *  offered), and whether only by moving other blocks out of the way (`big`: yellow, with a tip). */
     canAdd?: (a: ChainAction) => { big: BigMove | null } | null;
     /** Room available; the view zooms out (to 72%) to fit it before it scrolls. */
     fit?: { width: number; height: number };
@@ -42,25 +44,15 @@
   }
   let { layout, chain, catalog, canEdit, highlight = $bindable(null), ghost = null, ghostBig = null, canAdd = () => ({ big: null }), fit, zoom = 1, fitScale = $bindable(1), moveOptions, selected = null, onselect, onaction, vertical = false, touch = false }: Props = $props();
 
-  // The layout is in flow steps (x, along the chain) and lanes (y, across it). Drawn sideways, flow runs
-  // left to right and lanes top to bottom; drawn turned, flow runs top to bottom and lanes left to right.
-  // Tiles stay upright either way.
-  const BW = 152; // block tile
-  const BH = 88;
-  const PAD = 48;
-  const F = $derived(vertical ? 172 : 236); // flow pitch: room between tiles for their side bars and the wire's tools
-  const L = $derived(vertical ? 184 : 124); // lane pitch
-  const K = $derived((F - (vertical ? BH : BW)) / 2); // half the gap between two tiles along the flow: lane changes curve inside it
-  const fpos = (x: number) => PAD + x * F + F / 2;
-  const lpos = (y: number) => PAD + y * L + L / 2;
+  const geo = $derived(geometry(vertical));
   /** Canvas position of a layout point. */
-  const at = (x: number, y: number): [number, number] => (vertical ? [lpos(y), fpos(x)] : [fpos(x), lpos(y)]);
+  const at = (x: number, y: number) => geo.at(x, y);
   const cx = (n: { x: number; y: number }) => at(n.x, n.y)[0];
   const cy = (n: { x: number; y: number }) => at(n.x, n.y)[1];
-  const width = $derived(PAD * 2 + (vertical ? layout.height * L : layout.width * F));
-  const height = $derived(PAD * 2 + (vertical ? layout.width * F : layout.height * L));
-  /** Screen words for a lane step (-1 or +1): which side of something a parallel lane lies. */
-  const sideWord = (dir: number) => (vertical ? (dir < 0 ? 'left' : 'right') : dir < 0 ? 'above' : 'below');
+  const size = $derived(geo.size(layout));
+  const width = $derived(size.width);
+  const height = $derived(size.height);
+  const sideWord = (dir: number) => sideOf(dir, vertical);
   const fitted = $derived(fit && fit.width > 0 ? Math.max(0.72, Math.min(1, fit.width / width, fit.height / height)) : 1);
   const scale = $derived(fitted * zoom);
   $effect(() => {
@@ -78,72 +70,26 @@
   const canFeedIn = (id: number) => chain.blocks.some((b) => !!connectFit(b.id, id));
   const canFeedOut = (id: number) => chain.blocks.some((b) => !!connectFit(id, b.id));
 
-  function pathD(points: [number, number][]): string {
-    // worked out along the flow (f) and across it (l), then laid down whichever way the view runs
-    const P = points.map(([x, y]) => [fpos(x), lpos(y)] as const);
-    const m = (f: number, l: number) => (vertical ? `${l},${f}` : `${f},${l}`);
-    let d = `M${m(P[0][0], P[0][1])}`;
-    for (let i = 1; i < P.length; i++) {
-      const [f, l] = P[i];
-      const next = P[i + 1];
-      if (next && next[0] === f && next[1] !== l) {
-        // a lane change at f: an S-curve from K before it to K after it, instead of a corner
-        d += ` L${m(f - K, l)} C${m(f, l)} ${m(f, next[1])} ${m(f + K, next[1])}`;
-        i++;
-      } else d += ` L${m(f, l)}`;
-    }
-    return d;
-  }
-
-  /** A wire through corner points (flow, lane), with the corners rounded off. */
-  function roundedD(pts: [number, number][], r: number): string {
-    const m = (f: number, l: number) => (vertical ? `${l},${f}` : `${f},${l}`);
-    let d = `M${m(...pts[0])}`;
-    for (let i = 1; i < pts.length - 1; i++) {
-      const [pf, pl] = pts[i - 1];
-      const [f, l] = pts[i];
-      const [nf, nl] = pts[i + 1];
-      const a = Math.min(r, Math.hypot(f - pf, l - pl) / 2);
-      const b = Math.min(r, Math.hypot(nf - f, nl - l) / 2);
-      d += ` L${m(f - Math.sign(f - pf) * a, l - Math.sign(l - pl) * a)} Q${m(f, l)} ${m(f + Math.sign(nf - f) * b, l + Math.sign(nl - l) * b)}`;
-    }
-    return `${d} L${m(...pts[pts.length - 1])}`;
-  }
-
-  // Feedback Send N feeds Return N inside the device, with no cable: the way a signal goes back left.
-  // Drawn as a loop out of the Send, back along the gap between rows on the Return's side (below it,
-  // when both are on one row), and into the Return, so it never runs behind a tile.
+  // Feedback Send N feeds Return N inside the device, with no cable: drawn as a loop back, never behind a tile.
   const feedback = $derived(
     feedbackLinks(chain).flatMap((e, k) => {
       const s = layout.nodes.get(e.from);
       const r = layout.nodes.get(e.to);
-      if (!s || !r) return [];
-      const half = vertical ? BH / 2 : BW / 2;
-      const sf = fpos(s.x) + half;
-      const rf = fpos(r.x) - half;
-      const track = lpos(s.y === r.y ? s.y + 0.5 : s.y + Math.sign(r.y - s.y) * 0.5) + k * 8; // two pairs side by side
-      const pts: [number, number][] = [
-        [sf, lpos(s.y)],
-        [sf + K, lpos(s.y)],
-        [sf + K, track],
-        [rf - K, track],
-        [rf - K, lpos(r.y)],
-        [rf, lpos(r.y)]
-      ];
-      return [{ ...e, d: roundedD(pts, 14) }];
+      return s && r ? [{ ...e, d: geo.feedback(s, r, k) }] : [];
     })
   );
 
   // Hover state for connections and blocks. Leaving starts a grace period instead of hiding at
   // once, so the pointer can travel to a button without the buttons vanishing on the way.
   const GRACE = 450;
-  let hoverEdge = $state<number | null>(null);
+  /** The hovered connection, as `from>to`. */
+  let hoverEdge = $state<string | null>(null);
   let hoverBlock = $state<number | null>(null);
   let edgeTimer: ReturnType<typeof setTimeout> | undefined;
   let blockTimer: ReturnType<typeof setTimeout> | undefined;
-  const enterEdge = (i: number) => {
+  const enterEdge = (k: string) => {
     clearTimeout(edgeTimer);
-    hoverEdge = i;
+    hoverEdge = k;
     hoverBlock = null;
   };
   const leaveEdge = () => {
@@ -175,22 +121,20 @@
 
   const nameOf = (id: number) => chain.blocks.find((b) => b.id === id)?.name ?? `#${id}`;
   const isGhostEdge = (e: Edge) => ghost !== null && (e.from === ghost || e.to === ghost);
-  const edgeLit = (e: Edge, i: number) => hoverEdge === i || (highlight !== null && (e.from === highlight || e.to === highlight));
+  const edgeKey = (e: Edge) => `${e.from}>${e.to}`;
+  const hoveredEdge = $derived(hoverEdge === null ? null : (layout.edges.find((e) => edgeKey(e) === hoverEdge) ?? null));
+  const edgeLit = (e: Edge) => hoverEdge === edgeKey(e) || (highlight !== null && (e.from === highlight || e.to === highlight));
 
   // The adds around a block: a dashed bar on each side, shown on hover (or on the selected block, for a
   // finger). Before and after take over all of the block's inputs or outputs, however many; above and
   // below add one in parallel. A side that can't take a block has no bar.
   type SideAdd = { key: 'before' | 'after' | 'above' | 'below'; action: ChainAction; tip: string; big: BigMove | null };
-  const besideWords = (dir: -1 | 1) => (vertical ? (dir < 0 ? 'to the left of' : 'to the right of') : dir < 0 ? 'above' : 'below');
   function sideAdds(id: number): SideAdd[] {
-    const name = nameOf(id);
-    const ins = chain.edges.filter((e) => e.to === id).map((e) => nameOf(e.from));
-    const outs = chain.edges.filter((e) => e.from === id).map((e) => nameOf(e.to));
-    const sides: Omit<SideAdd, 'big'>[] = [
-      { key: 'before', action: { kind: 'before', block: id }, tip: `Insert before ${name}` + (ins.length ? `, fed by ${listNames(ins)}` : '') },
-      { key: 'after', action: { kind: 'after', block: id }, tip: `Insert after ${name}` + (outs.length ? `, feeding ${listNames(outs)}` : '') },
-      { key: 'above', action: { kind: 'parallel', block: id, dir: -1 }, tip: `Add a block ${besideWords(-1)} ${name}, in parallel with it` },
-      { key: 'below', action: { kind: 'parallel', block: id, dir: 1 }, tip: `Add a block ${besideWords(1)} ${name}, in parallel with it` }
+    const sides: Pick<SideAdd, 'key' | 'action'>[] = [
+      { key: 'before', action: { kind: 'before', block: id } },
+      { key: 'after', action: { kind: 'after', block: id } },
+      { key: 'above', action: { kind: 'parallel', block: id, dir: -1 } },
+      { key: 'below', action: { kind: 'parallel', block: id, dir: 1 } }
     ];
     // no bar above or below where another block sits right there: the gap between two stacked tiles
     // would hold two bars that mean different things, and making room there slides a whole line
@@ -199,7 +143,8 @@
     return sides.flatMap((s) => {
       if (s.action.kind === 'parallel' && blocked(s.action.dir)) return [];
       const f = canAdd(s.action);
-      return f ? [{ ...s, big: f.big, tip: f.big ? `${s.tip}. ${f.big.tip}` : s.tip }] : [];
+      const tip = describeAdd(s.action, chain, vertical);
+      return f ? [{ ...s, big: f.big, tip: f.big ? `${tip}. ${f.big.tip}` : tip }] : [];
     });
   }
 
@@ -235,50 +180,67 @@
     const el = (document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null)?.closest<HTMLElement>('[data-block]');
     return el ? Number(el.dataset.block) : null;
   };
-  // One finger (or the mouse) drives a drag. Another finger coming down, or the browser taking the
-  // touch for itself (pointercancel), calls it off.
-  let dragPointer = -1;
+  const toCanvas = (ev: PointerEvent) => {
+    const r = canvas.getBoundingClientRect();
+    return { x: (ev.clientX - r.left) / scale, y: (ev.clientY - r.top) / scale };
+  };
+
+  // One finger (or the mouse) drives a drag, followed through the window until it ends. Another finger
+  // coming down, or the browser taking the touch for itself (pointercancel), calls it off.
+  let unfollow: (() => void) | null = null;
+  function follow(pointer: number, onmove: (ev: PointerEvent) => void, onup: (ev: PointerEvent) => void, oncancel: () => void) {
+    unfollow?.();
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId === pointer) onmove(ev);
+    };
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId === pointer) onup(ev);
+    };
+    const cancel = (ev: PointerEvent) => {
+      if (ev.type !== 'pointerdown' || ev.pointerId !== pointer) oncancel();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancel);
+    window.addEventListener('pointerdown', cancel);
+    unfollow = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', cancel);
+      window.removeEventListener('pointerdown', cancel);
+      stopEdgeScroll();
+      unfollow = null;
+    };
+  }
+  onDestroy(() => {
+    unfollow?.();
+    clearTimeout(edgeTimer);
+    clearTimeout(blockTimer);
+  });
+
   function startDrag(id: number, dir: 1 | -1, ev: PointerEvent) {
     ev.stopPropagation();
     ev.preventDefault();
-    const r = canvas.getBoundingClientRect();
-    dragPointer = ev.pointerId;
-    drag = { id, dir, x: (ev.clientX - r.left) / scale, y: (ev.clientY - r.top) / scale, over: null };
-    window.addEventListener('pointermove', moveDrag);
-    window.addEventListener('pointerup', endDrag);
-    window.addEventListener('pointercancel', cancelDrag);
-    window.addEventListener('pointerdown', cancelDrag);
+    drag = { id, dir, ...toCanvas(ev), over: null };
+    follow(ev.pointerId, moveDrag, endDrag, cancelDrag);
   }
   function moveDrag(ev: PointerEvent) {
-    if (!drag || ev.pointerId !== dragPointer) return;
-    const r = canvas.getBoundingClientRect();
+    if (!drag) return;
     const over = blockAt(ev);
-    drag = { ...drag, x: (ev.clientX - r.left) / scale, y: (ev.clientY - r.top) / scale, over: over !== null && connectTargets.has(over) ? over : null };
+    drag = { ...drag, ...toCanvas(ev), over: over !== null && connectTargets.has(over) ? over : null };
     edgeScroll(ev, moveDrag);
   }
-  function stopDrag() {
-    window.removeEventListener('pointermove', moveDrag);
-    window.removeEventListener('pointerup', endDrag);
-    window.removeEventListener('pointercancel', cancelDrag);
-    window.removeEventListener('pointerdown', cancelDrag);
-    stopEdgeScroll();
-    dragPointer = -1;
-  }
-  function cancelDrag(ev: PointerEvent) {
-    if (ev.type === 'pointerdown' && ev.pointerId === dragPointer) return;
-    stopDrag();
+  function cancelDrag() {
+    unfollow?.();
     drag = null;
   }
   function endDrag(ev: PointerEvent) {
-    if (ev.pointerId !== dragPointer) return;
-    stopDrag();
     const d = drag;
     const other = blockAt(ev);
     // a drop anywhere but a target does nothing (asked before the drag ends, which clears the targets)
     const hit = other !== null && connectTargets.has(other);
-    drag = null;
-    if (!d || other === null || !hit) return;
-    onaction({ kind: 'connect', ...ends(d, other) }, { x: ev.clientX, y: ev.clientY });
+    cancelDrag();
+    if (d && other !== null && hit) onaction({ kind: 'connect', ...ends(d, other) }, { x: ev.clientX, y: ev.clientY });
   }
 
   // While a connection or a block is dragged near an edge of the scrolling area (zoomed in, say), the
@@ -318,32 +280,25 @@
   // cell), or another block (swap the two). Drops that can't be done
   // are not shown. The target under the pointer says what it will do.
   type Okay = MovePlan & { ok: true; big?: BigMove | null };
-  let press: { id: number; pointer: number; x: number; y: number; at: { x: number; y: number }; canMove: boolean } | null = null;
+  let press: { id: number; x: number; y: number; at: { x: number; y: number }; canMove: boolean } | null = null;
   let move = $state<{ id: number; x: number; y: number; dx: number; dy: number; options: Okay[]; hover: number | null } | null>(null);
-  const toCanvas = (ev: PointerEvent) => {
-    const r = canvas.getBoundingClientRect();
-    return { x: (ev.clientX - r.left) / scale, y: (ev.clientY - r.top) / scale };
-  };
   // A press that ends without moving is a click: it selects the block. Only an unlocked preset drags.
   // A finger drags only the selected block (tap it first): anywhere else a finger's drag scrolls the view.
   function pressBlock(id: number, ev: PointerEvent) {
-    if (ev.button !== 0 || (ev.target as HTMLElement).closest('.b, .port, .side-add, .touchbar')) return;
+    if (ev.button !== 0 || drag || move || (ev.target as HTMLElement).closest('.b, .port, .side-add')) return;
     const canMove = ev.pointerType === 'mouse' || selected === id;
-    press = { id, pointer: ev.pointerId, x: ev.clientX, y: ev.clientY, at: toCanvas(ev), canMove };
-    window.addEventListener('pointermove', pressMove);
-    window.addEventListener('pointerup', pressUp);
-    window.addEventListener('pointercancel', cancelMove);
-    window.addEventListener('pointerdown', cancelMove);
+    press = { id, x: ev.clientX, y: ev.clientY, at: toCanvas(ev), canMove };
+    follow(ev.pointerId, pressMove, pressUp, endMove);
   }
   function pressMove(ev: PointerEvent) {
-    if (!press || ev.pointerId !== press.pointer) return;
+    if (!press) return;
     const at = toCanvas(ev);
     let m = move;
     if (!m) {
       if (!canEdit || !moveOptions || !press.canMove) return;
       const n = layout.nodes.get(press.id);
       if (!n || Math.hypot(ev.clientX - press.x, ev.clientY - press.y) < 6) return;
-      const options = (moveOptions?.(press.id) ?? []).filter((p): p is Okay => p.ok);
+      const options = moveOptions(press.id).filter((p): p is Okay => p.ok);
       // keep the tile where it was grabbed, relative to the pointer
       m = { id: press.id, x: at.x, y: at.y, dx: press.at.x - cx(n), dy: press.at.y - cy(n), options, hover: null };
       hoverBlock = null;
@@ -354,22 +309,13 @@
     move = { ...m, x: at.x, y: at.y, hover: hit ? Number(hit.dataset.target) : null };
     edgeScroll(ev, pressMove);
   }
+  /** Done, or called off: the browser took the touch (a scroll), a second finger came down (a pinch), or Esc. */
   function endMove() {
-    window.removeEventListener('pointermove', pressMove);
-    window.removeEventListener('pointerup', pressUp);
-    window.removeEventListener('pointercancel', cancelMove);
-    window.removeEventListener('pointerdown', cancelMove);
-    stopEdgeScroll();
+    unfollow?.();
     press = null;
     move = null;
   }
-  /** The browser took the touch (a scroll), or a second finger came down (a pinch): no click, no move. */
-  function cancelMove(ev: PointerEvent) {
-    if (ev.type === 'pointerdown' && ev.pointerId === press?.pointer) return;
-    endMove();
-  }
   function pressUp(ev: PointerEvent) {
-    if (ev.pointerId !== press?.pointer) return;
     const m = move;
     const p = press;
     endMove();
@@ -382,7 +328,8 @@
   }
   function keydown(ev: KeyboardEvent) {
     if (ev.key !== 'Escape' || ev.defaultPrevented) return;
-    if (move || press) endMove();
+    if (drag) cancelDrag();
+    else if (move || press) endMove();
     else onselect?.(null);
   }
 
@@ -423,7 +370,7 @@
   }
   // A finger's tools: labelled, full-size buttons in a bar under the selected block,
   // above it when there's no room below. The bar keeps its size whatever the zoom.
-  type Tool = { label: string; action: ChainAction; danger?: boolean; big?: BigMove | null };
+  type Tool = { label: string; action: ChainAction; danger?: boolean };
   const touchTools = $derived.by(() => {
     if (!touch || !canEdit || drag || move) return null;
     const place = (top: number, bottom: number, mid: number, label: string, items: Tool[]) => {
@@ -449,7 +396,7 @@
     move
       ? move.options
           .map((p, i): TargetBox | null => {
-            const b = p.target.kind === 'insert' ? null : boxFor(p.target, i);
+            const b = boxFor(p.target, i);
             return b && { ...b, big: !!p.big };
           })
           .filter((b): b is TargetBox => b !== null)
@@ -461,7 +408,7 @@
           const t = p.target;
           if (t.kind !== 'insert') return [];
           const e = layout.edges.find((x) => x.from === t.edge.from && x.to === t.edge.to);
-          return e ? [{ i, d: pathD(e.points), big: !!p.big }] : [];
+          return e ? [{ i, d: geo.wire(e.points), big: !!p.big }] : [];
         })
       : []
   );
@@ -472,10 +419,19 @@
     const p = el.getPointAtLength(el.getTotalLength() / 2);
     return [p.x, p.y];
   }
-  const hovered = $derived(move && move.hover !== null ? move.options[move.hover] : null);
+  /** The drop under the pointer. */
+  const hoveredDrop = $derived(move && move.hover !== null ? move.options[move.hover] : null);
 </script>
 
 <svelte:window onkeydown={keydown} onpointerdown={touchDown} />
+
+<!-- what a drop will do: text at its normal size whatever the zoom, by the pointer (above a finger, which would cover it) -->
+{#snippet dropLabel(x: number, y: number, label: string, big: BigMove | null | undefined, note: string)}
+  <div class="drop-label" class:above={touch} class:big={!!big} style:zoom={1 / scale} style:left="{(x + 18) * scale}px" style:top="{(y + (touch ? -30 : 22)) * scale}px">
+    <div>{label}</div>
+    {#if big}<div class="tip">{big.tip}. You'll be asked first.</div>{:else if note}<div class="dim">{note}</div>{/if}
+  </div>
+{/snippet}
 
 <div
   class="canvas"
@@ -497,17 +453,17 @@
       <path d={f.d} class="feedback" class:lit={highlight === f.from || highlight === f.to} marker-end="url(#feedback-arrow)" />
       <path d={f.d} class="feedback-hit"><title>{nameOf(f.from)} feeds {nameOf(f.to)} inside the device: a feedback loop, with no cable on the grid</title></path>
     {/each}
-    {#each layout.edges as e, i (`${e.from}>${e.to}`)}
-      {@const d = pathD(e.points)}
-      <path {d} class="wire" data-edge="{e.from}>{e.to}" class:lit={edgeLit(e, i)} class:ghost={isGhostEdge(e)} class:big={isGhostEdge(e) && !!ghostBig} />
+    {#each layout.edges as e (edgeKey(e))}
+      {@const d = geo.wire(e.points)}
+      <path {d} class="wire" data-edge="{e.from}>{e.to}" class:lit={edgeLit(e)} class:ghost={isGhostEdge(e)} class:big={isGhostEdge(e) && !!ghostBig} />
       {#if !isGhostEdge(e)}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <path
           {d}
           class="hit"
-          onmouseenter={() => !touch && enterEdge(i)}
+          onmouseenter={() => !touch && enterEdge(edgeKey(e))}
           onmouseleave={() => !touch && leaveEdge()}
-          onclick={() => touch && canEdit && enterEdge(i)}
+          onclick={() => touch && canEdit && enterEdge(edgeKey(e))}
           oncontextmenu={(ev) => {
             if (!canEdit || touch) return;
             ev.preventDefault();
@@ -536,7 +492,7 @@
     <!-- an empty preset: one dashed tile where the first block goes (the grid's centre) -->
     {#if canEdit}
       <button
-        class="block slot"
+        class="block start"
         title="Add the first block"
         style:left="{cx({ x: 0, y: 0 }) - BW / 2}px"
         style:top="{cy({ x: 0, y: 0 }) - BH / 2}px"
@@ -615,8 +571,8 @@
     {/if}
   {/each}
 
-  {#if canEdit && hoverEdge !== null && layout.edges[hoverEdge] && !drag && !move}
-    {@const e = layout.edges[hoverEdge]}
+  {#if canEdit && hoveredEdge && !drag && !move}
+    {@const e = hoveredEdge}
     {@const edge = { from: e.from, to: e.to }}
     {@const up: ChainAction = { kind: 'branch', edge, dir: -1 }}
     {@const down: ChainAction = { kind: 'branch', edge, dir: 1 }}
@@ -652,9 +608,7 @@
       style:top="{touchTools.y * scale}px"
     >
       {#each touchTools.items as t (t.label)}
-        <button class:danger={t.danger} class:big={t.big} title={t.big?.tip} onclick={(ev) => act(t.action, ev)}>
-          {t.label}{#if t.big}<small>{t.big.short}</small>{/if}
-        </button>
+        <button class:danger={t.danger} onclick={(ev) => act(t.action, ev)}>{t.label}</button>
       {/each}
     </div>
   {/if}
@@ -677,11 +631,7 @@
     {/each}
     {#if drag.over !== null}
       {@const c = ends(drag, drag.over)}
-      {@const big = connectTargets.get(drag.over)}
-      <div class="drop-label" class:above={touch} class:big={!!big} style:zoom={1 / scale} style:left="{(drag.x + 18) * scale}px" style:top="{(drag.y + (touch ? -30 : 22)) * scale}px">
-        <div>Connect {nameOf(c.from)} → {nameOf(c.to)}</div>
-        {#if big}<div class="tip">{big.tip}. You'll be asked first.</div>{/if}
-      </div>
+      {@render dropLabel(drag.x, drag.y, `Connect ${nameOf(c.from)} → ${nameOf(c.to)}`, connectTargets.get(drag.over), '')}
     {/if}
   {/if}
 
@@ -713,18 +663,9 @@
         <div class="sub">{targets.length ? 'drop on a dashed target' : 'nowhere to move it'}</div>
       </div>
     {/if}
-    {#if hovered}
-      <!-- text at its normal size whatever the zoom, by the pointer (above a finger, which would cover it) -->
-      <div class="drop-label" class:above={touch} class:big={hovered.big} style:zoom={1 / scale} style:left="{(move.x + 18) * scale}px" style:top="{(move.y + (touch ? -30 : 22)) * scale}px">
-        <div>{hovered.label}</div>
-        {#if hovered.big}
-          <div class="tip">{hovered.big.tip}. You'll be asked first.</div>
-        {:else}
-          <div class="dim">
-            {hovered.moved.length > 1 ? `${hovered.moved.length} blocks move: you'll be asked first` : 'only this block moves'}
-          </div>
-        {/if}
-      </div>
+    {#if hoveredDrop}
+      {@const n = hoveredDrop.moved.length}
+      {@render dropLabel(move.x, move.y, hoveredDrop.label, hoveredDrop.big, n > 1 ? `${n} blocks move: you'll be asked first` : 'only this block moves')}
     {/if}
   {/if}
 </div>
@@ -819,7 +760,7 @@
       0 6px 18px rgba(0, 0, 0, 0.45);
   }
   /* the empty preset's one tile: dashed like a drop target, a click adds the first block */
-  .block.slot {
+  .block.start {
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -832,12 +773,12 @@
     border: 2px dashed color-mix(in srgb, var(--accent) 60%, transparent);
     color: var(--accent);
   }
-  .block.slot .title {
+  .block.start .title {
     font-size: 26px;
     line-height: 1;
   }
-  .block.slot:hover,
-  .block.slot:focus-visible {
+  .block.start:hover,
+  .block.start:focus-visible {
     border-style: solid;
     border-color: var(--accent);
     background: color-mix(in srgb, var(--accent) 16%, transparent);
@@ -1156,11 +1097,6 @@
     border-color: var(--accent);
     color: var(--accent);
     background: var(--bg);
-  }
-  .touchbar button small {
-    display: block;
-    font-size: 10px;
-    opacity: 0.85;
   }
   .touchbar button.danger {
     border-color: var(--danger);

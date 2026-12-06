@@ -5,12 +5,10 @@
 //  y = the block's grid row, counting only rows with blocks in them
 //
 // So blocks keep their places relative to each other exactly as on the device: what is above, below,
-// left or right of what. Nothing is treated as a main line: a preset can be any shape. Wires may cross. A wire that would run behind a block bends through the gap
-// between two rows instead. A chain with no grid positions at all (nothing placed yet) has no grid
-// to follow and gets the flow layout.
+// left or right of what. Nothing is treated as a main line: a preset can be any shape. Wires may
+// cross. A wire that would run behind a block bends through the gap between two rows instead.
 import type { Chain, GridPos } from './types';
 import { preds, succs } from './chain';
-import { flowLayout } from './layout-flow';
 
 export interface LayoutNode {
   id: number;
@@ -50,7 +48,8 @@ function mostCommon(xs: number[]): number {
 /**
  * A grid cell for every block. A block not placed yet (a preview of a failed edit) goes just right of
  * its inputs, on the row of the latest one; failing that just left of what it feeds; failing that
- * at the end of the busiest row.
+ * at the end of the busiest row (the first row, when nothing is placed at all), and the rest follow on
+ * from it.
  */
 function cellsOf(chain: Chain): Map<number, GridPos> {
   const cell = new Map<number, GridPos>();
@@ -73,10 +72,7 @@ function cellsOf(chain: Chain): Map<number, GridPos> {
     }
     if (next.length === pending.length) {
       const all = [...cell.values()];
-      const row = mostCommon(all.map((c) => c.row));
-      const end = Math.max(...all.map((c) => c.col));
-      next.forEach((id, i) => cell.set(id, { row, col: end + 1 + i }));
-      break;
+      cell.set(next.shift()!, all.length ? { row: mostCommon(all.map((c) => c.row)), col: Math.max(...all.map((c) => c.col)) + 1 } : { row: 0, col: 0 });
     }
     pending = next;
   }
@@ -85,8 +81,6 @@ function cellsOf(chain: Chain): Map<number, GridPos> {
 
 export function computeLayout(chain: Chain): Layout {
   if (!chain.blocks.length) return { nodes: new Map(), edges: [], width: 1, height: 1 };
-  if (!chain.blocks.some((b) => b.pos)) return flowLayout(chain);
-  const byId = new Map(chain.blocks.map((b) => [b.id, b]));
   const cell = cellsOf(chain);
 
   const cols = [...new Set([...cell.values()].map((c) => c.col))].sort((a, b) => a - b);

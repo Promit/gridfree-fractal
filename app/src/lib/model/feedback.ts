@@ -4,12 +4,9 @@
 import type { Chain, Edge } from './types';
 
 /** Gen-3 effect ids (FM3, FM9, Axe-Fx III): Feedback Send 1–4, then Feedback Return 1–4. */
-export const FEEDBACK_SEND = 182;
-export const FEEDBACK_RETURN = 186;
+const FEEDBACK_SEND = 182;
+const FEEDBACK_RETURN = 186;
 const PAIRS = 4;
-
-export const isFeedbackSend = (id: number) => id >= FEEDBACK_SEND && id < FEEDBACK_SEND + PAIRS;
-export const isFeedbackReturn = (id: number) => id >= FEEDBACK_RETURN && id < FEEDBACK_RETURN + PAIRS;
 
 /** Send N → Return N, for every pair the chain has both blocks of. */
 export function feedbackLinks(chain: Chain): Edge[] {

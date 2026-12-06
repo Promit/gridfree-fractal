@@ -82,7 +82,8 @@ applies edits to the chain, and compiles the result back into a grid and the wri
 | drag and drop | `move.ts` | Every drop a dragged block can take, each compiled in full: splices before/after a block or on a connection, free cells above/below a block, swaps. Splices that wire the block in the same way are offered once, as the side of a block rather than a connection. |
 | grid → writes | `diff.ts` | Clears, then places, then cables, and only for what changed. Each batch is read back and checked against the plan (✓ in the Writes panel). |
 
-The view is `app/src/lib/ui/ChainView.svelte`. The app (`app/src/App.svelte`) decides what each action does:
+The view is `app/src/lib/ui/ChainView.svelte`, with its drawing geometry (tile pitches, wire curves, feedback
+loops) in `chainGeometry.ts`. The app (`app/src/App.svelte`) decides what each action does:
 every add, connection and drop is compiled before it is offered, so the view shows only what can be done.
 `app/src/lib/ui/bigMove.ts` decides which of those are **big moves** (yellow, and asked about first): an add or a
 connection that moves two or more blocks, or a drop that moves any block besides the dragged one. The editor

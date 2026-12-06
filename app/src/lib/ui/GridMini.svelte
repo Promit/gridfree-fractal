@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { BlockInfo, Grid } from '../model/types';
+  import { SHUNT_BASE, type BlockInfo, type Grid } from '../model/types';
   import { familyOf } from '../model/chain';
   import { familyColor } from './families';
 
@@ -57,8 +57,11 @@
     {#if cell.isShunt}
       {@const x = X(cell.row, cell.col)}
       {@const y = Y(cell.row, cell.col)}
-      <line x1={vertical ? x + W / 2 : x} y1={vertical ? y : y + H / 2} x2={vertical ? x + W / 2 : x + W} y2={vertical ? y + H : y + H / 2} class="shunt" />
-      <title>Shunt {cell.effectId - 1024} · r{cell.row + 1}c{cell.col + 1}</title>
+      <!-- the tip belongs to the shunt: a <title> straight under the svg would be the whole grid's -->
+      <g>
+        <line x1={vertical ? x + W / 2 : x} y1={vertical ? y : y + H / 2} x2={vertical ? x + W / 2 : x + W} y2={vertical ? y + H : y + H / 2} class="shunt" />
+        <title>Shunt {cell.effectId - SHUNT_BASE} · r{cell.row + 1}c{cell.col + 1}</title>
+      </g>
     {:else}
       {@const fam = familyOf(cell.effectId, cell.name, catalog)}
       <!-- svelte-ignore a11y_no_static_element_interactions -->

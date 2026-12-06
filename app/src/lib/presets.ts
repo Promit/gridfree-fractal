@@ -7,25 +7,14 @@ import killingD from './data/fixtures/axe3-killing-d.json';
 import fm3Preset5 from './data/fixtures/fm3-preset-5.json';
 import liveSnapshot from './data/fixtures/fm9-live-snapshot.json';
 
-function synth(name: string, ids: number[], edges: [number, number][]): Grid {
+/** A made-up rig, compiled onto an empty FM9 grid. A block given as [id, row, col] (0-indexed) goes in
+ *  that cell; one given as a bare id goes wherever the compiler puts it. */
+function synth(name: string, blocks: (number | [number, number, number])[], edges: [number, number][]): Grid {
   const chain: Chain = {
-    blocks: ids.map((id) => {
-      const b = bundledCatalog.find((x) => x.effectId === id)!;
-      return { id, name: b.name, family: b.family };
-    }),
-    edges: edges.map(([from, to]) => ({ from, to }))
-  };
-  const res = compileGrid(chain, { rows: 6, cols: 14, model: 'fm9', name });
-  if (!res.ok) throw new Error(`${name}: ${res.error}`);
-  return res.grid;
-}
-
-/** Like synth, but every block goes in the cell given: [id, row, col], 0-indexed. */
-function placed(name: string, cells: [number, number, number][], edges: [number, number][]): Grid {
-  const chain: Chain = {
-    blocks: cells.map(([id, row, col]) => {
-      const b = bundledCatalog.find((x) => x.effectId === id)!;
-      return { id, name: b.name, family: b.family, pos: { row, col } };
+    blocks: blocks.map((b) => {
+      const [id, pos] = typeof b === 'number' ? [b, undefined] : [b[0], { row: b[1], col: b[2] }];
+      const info = bundledCatalog.find((x) => x.effectId === id)!;
+      return { id, name: info.name, family: info.family, ...(pos && { pos }) };
     }),
     edges: edges.map(([from, to]) => ({ from, to }))
   };
@@ -61,8 +50,8 @@ const ALL_PRESETS: MockPreset[] = [
     label: 'FM9 · Shunts: wide and stacked (synthetic)',
     grid: () =>
       // a wide shunt (r3 c3–4, before Drive), and two on neighbouring rows (r2 and r3, c7–8, before
-      // the Cabs) that the view stacks into one tile
-      placed('Slots', [[IN, 2, 0], [COMP, 2, 1], [DRV, 2, 4], [AMP1, 1, 5], [AMP2, 2, 5], [CAB1, 1, 8], [CAB2, 2, 8], [PEQ, 2, 9], [OUT, 2, 10]], [
+      // the Cabs): the view draws none of them, only longer wires
+      synth('Shunts', [[IN, 2, 0], [COMP, 2, 1], [DRV, 2, 4], [AMP1, 1, 5], [AMP2, 2, 5], [CAB1, 1, 8], [CAB2, 2, 8], [PEQ, 2, 9], [OUT, 2, 10]], [
         [IN, COMP], [COMP, DRV], [DRV, AMP1], [DRV, AMP2], [AMP1, CAB1], [AMP2, CAB2], [CAB1, PEQ], [CAB2, PEQ], [PEQ, OUT]
       ])
   },

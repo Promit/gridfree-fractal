@@ -1,5 +1,6 @@
 // Where a grid comes from and where edits go: the live unit through ForgeFX, or an in-memory mock.
 import type { BlockInfo, Grid, WriteOp } from '../model/types';
+import { SHUNT_BASE } from '../model/types';
 import { applyOps } from '../model/diff';
 import catalogJson from '../data/fm9-blocks.json';
 
@@ -43,7 +44,7 @@ export class MockDevice implements Device {
   }
   async write(op: WriteOp) {
     await new Promise((r) => setTimeout(r, this.writeDelayMs));
-    const nameOf = (id: number) => (id >= 1024 ? 'Shunt' : (bundledCatalog.find((b) => b.effectId === id)?.name ?? `#${id}`));
+    const nameOf = (id: number) => (id >= SHUNT_BASE ? 'Shunt' : (bundledCatalog.find((b) => b.effectId === id)?.name ?? `#${id}`));
     this.#grid = applyOps(this.#grid, [op], nameOf);
   }
   async revert() {

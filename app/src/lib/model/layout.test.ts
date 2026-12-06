@@ -5,9 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { BlockInfo, Chain, Grid } from './types';
 import { gridToChain } from './chain';
 import { computeLayout, type Layout } from './layout';
-import { findSlots, withGaps } from './gaps';
 import { compileGrid } from './compile';
-import { branchAtShunt } from './ops';
 import { moveOptions } from './move';
 import { MOCK_PRESETS } from '../presets';
 import { mulberry32, randomGrid } from './testing';
@@ -60,11 +58,9 @@ function expectCleanWires(l: Layout) {
 
 const check = (grid: Grid) => {
   const chain = gridToChain(grid, catalog);
-  for (const c of [chain, withGaps(chain).chain]) {
-    const l = computeLayout(c);
-    expectFollowsGrid(c, l);
-    expectCleanWires(l);
-  }
+  const l = computeLayout(chain);
+  expectFollowsGrid(chain, l);
+  expectCleanWires(l);
 };
 
 describe('layout follows the grid', () => {
@@ -102,37 +98,6 @@ describe('layout follows the grid', () => {
     // Wah and Vol/Pan merge into Drive (a row up from Vol/Pan): the wire goes up just before Drive
     const merge = wire(102, 118).points;
     expect(merge[merge.length - 2]).toEqual([n(118).x - 0.5, n(118).y]);
-  });
-
-  it('puts the Shunts preset’s two parallel shunts on neighbouring view rows, so they stack', () => {
-    const g = withGaps(gridToChain(MOCK_PRESETS.find((m) => m.id === 'slots')!.grid(), catalog));
-    const l = computeLayout(g.chain);
-    const slots = [...g.gaps.values()].filter((s) => s.pos.col === 6);
-    expect(slots.map((s) => [s.pos.row, s.count])).toEqual([[1, 2], [2, 2]]);
-    const [a, b] = slots.map((s) => l.nodes.get(s.id)!);
-    expect(a.x).toBe(b.x);
-    expect(Math.abs(a.y - b.y)).toBe(1);
-  });
-
-  it('runs every input of a block through the shunt before it, as on the device', () => {
-    // Shunts preset: a branch above the wide shunt before Drive. Compressor 1's dry wire and the new
-    // block's output both run through the shunt left at r3c4 into Drive: both wires go into its tile.
-    const grid = MOCK_PRESETS.find((m) => m.id === 'slots')!.grid();
-    const chain = gridToChain(grid, catalog);
-    const s = findSlots(chain).find((x) => x.to === 118)!;
-    const x = catalog.find((b) => b.name === 'Compressor 2')!;
-    const edit = branchAtShunt(chain, s.froms, s.to, x, { row: s.pos.row - 1, col: s.pos.col }, -1);
-    const res = compileGrid(edit.chain, { rows: grid.rows, cols: grid.cols, model: grid.model, name: grid.name, prev: grid, hints: edit.hints });
-    if (!res.ok) throw new Error(res.error);
-    const after = gridToChain(res.grid, catalog);
-    const g = withGaps(after);
-    const shunt = [...g.gaps.values()].find((v) => v.to === 118)!;
-    expect(shunt.froms.sort()).toEqual([46, x.effectId].sort());
-    expect(g.chain.edges.filter((e) => e.to === 118)).toEqual([{ from: shunt.id, to: 118 }]); // one wire on into Drive
-    expect(g.chain.edges.filter((e) => e.to === shunt.id).map((e) => e.from).sort()).toEqual([46, x.effectId].sort());
-    const l = computeLayout(g.chain);
-    expectFollowsGrid(g.chain, l);
-    expectCleanWires(l);
   });
 
   it('shows Killing (D) as its two lines, each straight on its own row', () => {
@@ -178,5 +143,20 @@ describe('layout follows the grid', () => {
     const cells = [...l.nodes.values()].map((x) => `${x.x},${x.y}`);
     expect(new Set(cells).size).toBe(cells.length);
     expectCleanWires(l);
+  });
+});
+
+describe('a chain with no grid positions yet', () => {
+  it('lays its blocks out left to right along the connections, on one row', () => {
+    const id = (n: string) => catalog.find((b) => b.name === n)!.effectId;
+    const names = ['Input 1', 'Amp 1', 'Cab 1', 'Output 1'];
+    const chain = {
+      blocks: names.map((n) => ({ id: id(n), name: n, family: catalog.find((b) => b.name === n)!.family })),
+      edges: names.slice(1).map((n, i) => ({ from: id(names[i]), to: id(n) }))
+    };
+    const l = computeLayout(chain);
+    expect(names.map((n) => l.nodes.get(id(n))!.x)).toEqual([0, 1, 2, 3]);
+    expect(new Set(names.map((n) => l.nodes.get(id(n))!.y))).toEqual(new Set([0]));
+    expect(l.edges).toHaveLength(3);
   });
 });

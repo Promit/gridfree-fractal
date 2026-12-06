@@ -2,10 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { BlockInfo, Grid } from './types';
 import { connectable, gridToChain } from './chain';
 import { computeLayout } from './layout';
-import { compileGrid } from './compile';
+import { compileGrid, compileOn } from './compile';
 import { applyOps, diffGrids, gridSignature } from './diff';
 import { branchFromEdge, centreCell, firstBlock, insertOnEdge, parallelTo, removeBlock, removeEdge } from './ops';
-import { closeGaps, findGaps, findSlots, realEdge, withGaps } from './gaps';
 import giftOfTone from '../data/fixtures/fm9-gift-of-tone.json';
 import fm3Preset5 from '../data/fixtures/fm3-preset-5.json';
 import catalogJson from '../data/fm9-blocks.json';
@@ -23,7 +22,7 @@ const edgeNames = (g: Grid) => {
 /** Compile an edited chain against `grid`, run the write plan through the device rules, and
  *  check the device would end up with exactly the target grid. */
 function roundTrip(grid: Grid, edit: { chain: ReturnType<typeof gridToChain>; hints?: Map<number, { row: number; col: number }> }) {
-  const res = compileGrid(edit.chain, { rows: grid.rows, cols: grid.cols, model: grid.model, name: grid.name, prev: grid, hints: edit.hints });
+  const res = compileOn(grid, edit.chain, { hints: edit.hints });
   if (!res.ok) throw new Error(res.error);
   const ops = diffGrids(grid, res.grid);
   const after = applyOps(grid, ops, nameOf);
@@ -199,106 +198,6 @@ describe('compile + diff', () => {
     const chain = { blocks: blocks.map((b) => ({ id: b.effectId, name: b.name, family: b.family })), edges: blocks.slice(1).map((b, i) => ({ from: blocks[i].effectId, to: b.effectId })) };
     const res = compileGrid(chain, { rows: 6, cols: 14, model: 'fm9', name: 'x' });
     expect(res.ok).toBe(false);
-  });
-});
-
-describe('gaps', () => {
-  const chain = () => gridToChain(fm9, catalog);
-  it('finds each spare column inside the chain (Gift of Tone has four)', () => {
-    const gaps = findGaps(chain());
-    // Drive c4 (inputs end c2), Amp c6 (Drive c4), PEQ c10 (Delay c8), Output c12 (PEQ c10): grid columns 0-indexed
-    expect(gaps.map((g) => [g.to, g.pos.col]).sort((a, b) => a[1] - b[1])).toEqual([
-      [info('Drive 1').effectId, 2],
-      [58, 4],
-      [54, 8],
-      [42, 10]
-    ]);
-  });
-  it('lays slots out as columns of their own, on the connection they sit on', () => {
-    const g = withGaps(chain());
-    const l = computeLayout(g.chain);
-    expect(l.width).toBe(12); // 8 blocks + 4 slots: the grid's own columns
-    const amp = l.nodes.get(58)!;
-    const slot = [...g.gaps.values()].find((s) => s.to === 58)!;
-    expect(l.nodes.get(slot.id)!.y).toBe(amp.y);
-    expect(l.nodes.get(slot.id)!.x).toBe(amp.x - 1);
-    const e = l.edges.find((x) => x.to === slot.id)!;
-    expect(realEdge(e, g.gaps)).toEqual({ from: info('Drive 1').effectId, to: 58 });
-  });
-  it('closes a slot the way that moves fewest blocks: pushing the 4 before Amp right beats pulling the 5 after it left', () => {
-    const c = chain();
-    const slot = findSlots(c).find((s) => s.to === 58)!; // before Amp
-    const res = closeGaps(c, [slot], fm9);
-    if (!res.ok) throw new Error(res.error);
-    const names = res.moved.map(nameOf).sort();
-    expect(res.directions).toEqual(['push']);
-    expect(names).toEqual(['Drive 1', 'Input 1', 'Wah 1', nameOf(102)].sort());
-    const after = gridToChain(res.grid, catalog);
-    expect(findGaps(after)).toHaveLength(3); // that one closed, the others kept their size
-    expect(after.edges.length).toBe(c.edges.length);
-    const ops = diffGrids(fm9, res.grid);
-    expect(gridSignature(applyOps(fm9, ops, nameOf))).toBe(gridSignature(res.grid));
-  });
-  it('closing the slot before the last block moves only that block', () => {
-    const c = chain();
-    const res = closeGaps(c, [findSlots(c).find((s) => s.to === 42)!], fm9);
-    if (!res.ok) throw new Error(res.error);
-    expect(res.moved).toEqual([42]);
-    expect(res.directions).toEqual(['pull']);
-  });
-});
-
-describe('slots: collapsing and closing', () => {
-  it('after deleting Drive from Gift of Tone, closes the 3 columns by pushing the 3 blocks before them', () => {
-    const drive = info('Drive 1').effectId;
-    const del = removeBlock(gridToChain(fm9, catalog), drive);
-    const r = compileGrid(del.chain, { rows: 6, cols: 14, model: 'fm9', name: 'x', prev: fm9, hints: del.hints });
-    if (!r.ok) throw new Error(r.error);
-    const chain = gridToChain(r.grid, catalog);
-    const slot = findSlots(chain).find((g) => g.to === 58)!;
-    expect(slot.count).toBe(3);
-    const res = closeGaps(chain, [slot], r.grid);
-    if (!res.ok) throw new Error(res.error);
-    expect(res.moved.map(nameOf).sort()).toEqual(['Input 1', 'Wah 1', nameOf(102)].sort());
-    expect(res.directions).toEqual(['push', 'push', 'push']);
-  });
-  const blk = (id: number, row: number, col: number) => ({ id, name: nameOf(id), family: catalog.find((b) => b.effectId === id)!.family, pos: { row, col } });
-  const place = (chain: { blocks: ReturnType<typeof blk>[]; edges: { from: number; to: number }[] }) => {
-    const r = compileGrid(chain, { rows: 6, cols: 14, model: 'fm9', name: 'x' });
-    if (!r.ok) throw new Error(r.error);
-    return r.grid;
-  };
-  it('shows the spare columns on one connection as one slot, and closing it removes all of them', () => {
-    // Input c0 -> Amp c1 -> (c2, c3 empty) -> Cab c4 -> Output c5
-    const grid = place({ blocks: [blk(37, 2, 0), blk(58, 2, 1), blk(62, 2, 4), blk(42, 2, 5)], edges: [{ from: 37, to: 58 }, { from: 58, to: 62 }, { from: 62, to: 42 }] });
-    const chain = gridToChain(grid, catalog);
-    const slots = findSlots(chain);
-    expect(slots).toHaveLength(1);
-    expect(slots[0].count).toBe(2);
-    const g = withGaps(chain);
-    expect(computeLayout(g.chain).width).toBe(5); // 4 blocks + one slot tile, not two
-    const res = closeGaps(chain, slots, grid);
-    if (!res.ok) throw new Error(res.error);
-    expect(findGaps(gridToChain(res.grid, catalog))).toHaveLength(0);
-    expect(res.moved).toHaveLength(2); // Cab and Output (or Input and Amp): two blocks, two columns each
-    expect(gridSignature(applyOps(grid, diffGrids(grid, res.grid), nameOf))).toBe(gridSignature(res.grid));
-  });
-  it('closes stacked slots together, moving shared blocks once per column', () => {
-    // Input c0 fans out to Amp r1 and Reverb r3 (c1); each has an empty c2 before Cab r1 / Delay r3 (c3); both feed Output c4
-    const grid = place({
-      blocks: [blk(37, 2, 0), blk(58, 1, 1), blk(66, 3, 1), blk(62, 1, 3), blk(70, 3, 3), blk(42, 2, 4)],
-      edges: [{ from: 37, to: 58 }, { from: 37, to: 66 }, { from: 58, to: 62 }, { from: 66, to: 70 }, { from: 62, to: 42 }, { from: 70, to: 42 }]
-    });
-    const chain = gridToChain(grid, catalog);
-    const slots = findSlots(chain);
-    expect(slots.map((g) => g.pos.col)).toEqual([2, 2]);
-    const l = computeLayout(withGaps(chain).chain);
-    const ys = slots.map((g) => l.nodes.get(g.id)!);
-    expect(ys[0].x).toBe(ys[1].x); // same column of the view: the view merges them into one tile
-    const res = closeGaps(chain, slots, grid);
-    if (!res.ok) throw new Error(res.error);
-    expect(findGaps(gridToChain(res.grid, catalog))).toHaveLength(0);
-    expect(res.moved).toHaveLength(3); // one side of the fan: Cab, Delay, Output (or Input, Amp, Reverb)
   });
 });
 

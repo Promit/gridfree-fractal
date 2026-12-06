@@ -5,10 +5,9 @@ import { describe, expect, it } from 'vitest';
 import type { BlockInfo, Chain, Grid } from './types';
 import { SHUNT_BASE } from './types';
 import { gridToChain } from './chain';
-import { compileGrid } from './compile';
+import { compileGrid, compileOn } from './compile';
 import { applyOps, diffGrids, gridSignature } from './diff';
-import { branchAtShunt, branchFromEdge, connectAll, insertAfter, insertAtShunt, insertBefore, insertOnEdge, parallelTo, replaceBlock, type ChainEdit } from './ops';
-import { findSlots } from './gaps';
+import { branchFromEdge, connectAll, insertAfter, insertBefore, insertOnEdge, parallelTo, replaceBlock, type ChainEdit } from './ops';
 import { MOCK_PRESETS } from '../presets';
 import { mulberry32, randomGrid } from './testing';
 import catalogJson from '../data/fm9-blocks.json';
@@ -18,7 +17,7 @@ const info = (name: string) => catalog.find((b) => b.name === name)!;
 const nameOf = (id: number) => (id >= SHUNT_BASE ? 'Shunt' : (catalog.find((b) => b.effectId === id)?.name ?? `#${id}`));
 const chainOf = (g: Grid) => gridToChain(g, catalog);
 const edgeSet = (c: Chain) => c.edges.map((e) => `${e.from}>${e.to}`).sort();
-const compile = (g: Grid, edit: ChainEdit) => compileGrid(edit.chain, { rows: g.rows, cols: g.cols, model: g.model, name: g.name, prev: g, hints: edit.hints });
+const compile = (g: Grid, edit: ChainEdit) => compileOn(g, edit.chain, { hints: edit.hints });
 
 /** Every add the chain view offers, with one stand-in block. */
 function allAdds(chain: Chain): ChainEdit[] {
@@ -125,66 +124,6 @@ describe('compile keeps the preset’s shape', () => {
         for (const o of ops) if (o.kind === 'place' || o.kind === 'clear') expect(here(o) || (o.kind === 'clear' && /^Shunt/.test(o.was)), `${edit.label}: ${JSON.stringify(o)}`).toBe(true);
       }
     }
-  });
-
-  it('fills a shunt, or branches right above or below it, moving nothing', () => {
-    const grids: Grid[] = MOCK_PRESETS.filter((p) => p.id !== 'empty').map((p) => p.grid());
-    for (let s = 1; s <= 30; s++) grids.push(randomGrid(mulberry32(s), 6, 14));
-    let tried = 0;
-    let merged = 0; // shunts that several inputs run through
-    for (const g of grids) {
-      const c = chainOf(g);
-      const used = new Set(c.blocks.map((b) => b.id));
-      const x = catalog.find((b) => !used.has(b.effectId) && b.family !== 'input' && b.family !== 'output')!;
-      // a cell with a block or another shunt in it is taken: a branch there goes further out (see below)
-      const taken = new Set(g.cells.map((k) => `${k.row},${k.col}`));
-      for (const s of findSlots(c)) {
-        if (!Number.isInteger(s.pos.row)) continue;
-        for (const dir of [0, -1, 1] as const) {
-          const at = { row: s.pos.row + dir, col: s.pos.col };
-          if (at.row < 0 || at.row >= g.rows || (dir !== 0 && taken.has(`${at.row},${at.col}`))) continue;
-          const edit = dir === 0 ? insertAtShunt(c, s.froms, s.to, x, at) : branchAtShunt(c, s.froms, s.to, x, at, dir);
-          const res = compile(g, edit);
-          if (!res.ok) continue; // a branch may not route; the button is hidden then
-          tried++;
-          if (s.froms.length > 1) merged++;
-          expect(chainOf(res.grid).blocks.find((k) => k.id === x.effectId)!.pos, edit.label).toEqual(at);
-          if (dir === 0) expect(res.moved, edit.label).toEqual([]);
-          // everything that ran through the shunt now runs through the new block
-          const after = chainOf(res.grid);
-          for (const p of s.froms) expect(after.edges.some((e) => e.from === p && e.to === x.effectId), edit.label).toBe(true);
-          expect(after.edges.some((e) => e.from === x.effectId && e.to === s.to), edit.label).toBe(true);
-          if (dir === 0) for (const p of s.froms) expect(after.edges.some((e) => e.from === p && e.to === s.to), edit.label).toBe(false);
-        }
-      }
-    }
-    expect(tried).toBeGreaterThan(50);
-    expect(merged).toBeGreaterThan(0);
-  });
-
-  it('puts an add on the wire out of a shunt tile in the last column of the tile (Shunts)', () => {
-    // fill the first of the upper pair of shunts, Amp 1 → Cab 1: that leaves one shunt there, level
-    // with the wire out of the lower pair, Amp 2 → Cab 2, so a + on that wire stands for that column
-    let grid = MOCK_PRESETS.find((m) => m.id === 'slots')!.grid();
-    const slotTo = (c: Chain, name: string) => findSlots(c).find((s) => s.to === info(name).effectId)!;
-    const upper = slotTo(chainOf(grid), 'Cab 1');
-    const filled = compile(grid, insertAtShunt(chainOf(grid), upper.froms, upper.to, info('Compressor 2'), upper.pos));
-    if (!filled.ok) throw new Error(filled.error);
-    grid = filled.grid;
-    const lower = slotTo(chainOf(grid), 'Cab 2');
-    expect([lower.pos.row, lower.pos.col, lower.count]).toEqual([2, 6, 2]);
-    const last = { row: lower.pos.row, col: lower.pos.col + lower.count - 1 };
-    const cellOf = (g: Grid, name: string) => g.cells.filter((c) => c.name === name).map((c) => [c.row, c.col]);
-    const ins = compile(grid, insertOnEdge(chainOf(grid), { from: lower.from, to: lower.to }, info('Chorus 1'), last));
-    expect(ins.ok && ins.moved).toEqual([]);
-    if (ins.ok) expect(cellOf(ins.grid, 'Chorus 1')).toEqual([[2, 7]]);
-    for (const dir of [-1, 1] as const) {
-      const br = compile(grid, branchFromEdge(chainOf(grid), { from: lower.from, to: lower.to }, info('Chorus 1'), dir, last));
-      if (br.ok) expect(cellOf(br.grid, 'Chorus 1')[0][1]).toBe(7);
-    }
-    // without an aim it still goes right after Amp 2, as the + on the wire into the tile does
-    const plain = compile(grid, insertOnEdge(chainOf(grid), { from: lower.from, to: lower.to }, info('Chorus 1')));
-    if (plain.ok) expect(cellOf(plain.grid, 'Chorus 1')).toEqual([[2, 6]]);
   });
 
   it('an add after a block that feeds two takes over both, and before one fed by two, both (Shunts)', () => {

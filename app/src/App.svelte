@@ -5,12 +5,12 @@
   import { connectDirect, directSupported } from './lib/device/direct';
   import { MOCK_PRESETS } from './lib/presets';
   import type { BlockInfo, Chain } from './lib/model/types';
-  import { gridToChain } from './lib/model/chain';
+  import { blockName, gridToChain } from './lib/model/chain';
   import { computeLayout } from './lib/model/layout';
-  import { compileGrid } from './lib/model/compile';
+  import { compileOn } from './lib/model/compile';
   import { diffGrids } from './lib/model/diff';
   import { branchFromEdge, connectAll, insertAfter, insertBefore, parallelTo, removeBlock, removeEdge, replaceBlock, firstBlock, centreCell } from './lib/model/ops';
-  import { needsPicker, type ChainAction } from './lib/ui/actions';
+  import { describeAdd, needsPicker, type ChainAction } from './lib/ui/actions';
   import { bigDrop, bigMove, listNames, type BigMove } from './lib/ui/bigMove';
   import type { ChainEdit } from './lib/model/ops';
   import { moveOptions, planMove, type MoveTarget } from './lib/model/move';
@@ -162,7 +162,7 @@
     void choose(source);
   });
 
-  const nameOf = (id: number) => editor.chain?.blocks.find((b) => b.id === id)?.name ?? `#${id}`;
+  const nameOf = (id: number) => (editor.chain ? blockName(editor.chain, id) : `#${id}`);
 
   function onaction(action: ChainAction, at: { x: number; y: number }) {
     const chain = editor.chain;
@@ -198,7 +198,14 @@
     return moveOptions(editor.chain, grid, id).map((p) => (p.ok ? { ...p, big: bigDrop(p, grid, nameOf, vertical, p.block) } : p));
   };
 
-  /** A dropped block. Worked out again against the grid as it is now; one block moving is applied at once, more asks first. */
+  /** "14 writes, about 7 s": what a batch costs (each write takes about half a second on the unit). */
+  const writeCost = (writes: number) => `${writes} writes${isLive ? `, about ${Math.ceil(writes * 0.5)} s` : ''}`;
+
+  /** Ask before a big move, then write it. */
+  function askMove(moved: number, detail: string, run: () => Promise<unknown>) {
+    confirmBox = { title: `Move ${moved} blocks on the device?`, detail, yes: `Move ${moved} blocks`, run: () => void run() };
+  }
+
   /** Connect two blocks. The view offers only connections that can be made, so anything else (one
    *  already there, a loop, one the grid can't route) does nothing, without a word. One that moves two
    *  blocks or more to make room asks first, as its yellow target said. */
@@ -206,21 +213,15 @@
     const grid = editor.grid;
     const t = trial({ kind: 'connect', from, to });
     if (!grid || !t?.res.ok) return;
-    const big = bigMove(t.res, grid, nameOf, vertical);
-    if (!big) {
-      void editor.apply(t.edit);
-      return;
-    }
-    const writes = diffGrids(grid, t.res.grid).length;
-    const time = editor.device?.kind === 'live' ? `, about ${Math.ceil(writes * 0.5)} s` : '';
-    confirmBox = {
-      title: `Move ${t.res.moved.length} blocks on the device?`,
-      detail: `${t.edit.label} only fits if it ${big.how}: ${writes} writes${time}. Each line keeps its blocks in order, and block settings are kept.`,
-      yes: `Move ${t.res.moved.length} blocks`,
-      run: () => void editor.apply(t.edit)
-    };
+    const { edit, res } = t;
+    const write = () => editor.applyGrid(edit.label, res.grid, res.moved, res.strategy);
+    const big = bigMove(res, grid, nameOf, vertical);
+    if (!big) void write();
+    else askMove(res.moved.length, `${edit.label} only fits if it ${big.how}: ${writeCost(diffGrids(grid, res.grid).length)}. Each line keeps its blocks in order, and block settings are kept.`, write);
   }
 
+  /** A dropped block, worked out again against the grid as it is now. One block moving just happens;
+   *  more asks first, as its yellow target said. */
   function moveBlock(id: number, target: MoveTarget) {
     const chain = editor.chain;
     const grid = editor.grid;
@@ -230,51 +231,35 @@
       editor.error = `Can't move ${nameOf(id)} there: ${plan.error}`;
       return;
     }
-    // the same test as the yellow target: a drop that moves only the dropped block just happens
-    const writes = diffGrids(grid, plan.grid).length;
-    if (!bigDrop(plan, grid, nameOf, vertical, id)) {
-      void editor.applyGrid(plan.label, plan.grid, plan.moved);
-      return;
-    }
-    const time = editor.device?.kind === 'live' ? `, about ${Math.ceil(writes * 0.5)} s` : '';
-    confirmBox = {
-      title: `Move ${plan.moved.length} blocks on the device?`,
-      detail: `${plan.label}. ${listNames(plan.moved.map(nameOf))} change cells: ${writes} writes${time}. Block settings are kept.`,
-      yes: `Move ${plan.moved.length} blocks`,
-      run: () => void editor.applyGrid(plan.label, plan.grid, plan.moved)
-    };
+    const write = () => editor.applyGrid(plan.label, plan.grid, plan.moved, plan.strategy);
+    if (!bigDrop(plan, grid, nameOf, vertical, id)) void write();
+    else askMove(plan.moved.length, `${plan.label}. ${listNames(plan.moved.map(nameOf))} change cells: ${writeCost(diffGrids(grid, plan.grid).length)}. Block settings are kept.`, write);
   }
 
   function pick(b: BlockInfo) {
     const chain = editor.chain;
     const a = picker?.action;
     picker = null;
-    if (!chain || !a) return;
+    const grid = editor.grid;
+    if (!chain || !grid || !a) return;
     try {
       const edit = editFor(a, chain, b);
       if (!edit) return;
-      // a selected block that is changed stays selected as the block that replaces it
-      const follow = a.kind === 'replace' && editor.selected === a.block;
-      const apply = async () => {
-        if ((await editor.apply(edit)) && follow) editor.select(b.effectId);
-      };
-      // An add that moves two blocks or more to make room (pushing them along their row, sliding them into
-      // spare columns, or rows over at the top or bottom of the grid) asks first, as its yellow + said.
-      const grid = editor.grid;
-      const res = grid && compileGrid(edit.chain, { rows: grid.rows, cols: grid.cols, model: grid.model, name: grid.name, prev: grid, hints: edit.hints });
-      const writes = grid && res?.ok ? diffGrids(grid, res.grid).length : 0;
-      const big = grid && res?.ok ? bigMove(res, grid, nameOf, vertical) : null;
-      if (!res?.ok || !big) {
-        void apply();
+      const res = compileOn(grid, edit.chain, { hints: edit.hints });
+      if (!res.ok) {
+        editor.error = `${edit.label}: ${res.error}`;
         return;
       }
-      const time = editor.device?.kind === 'live' ? `, about ${Math.ceil(writes * 0.5)} s` : '';
-      confirmBox = {
-        title: `Move ${res.moved.length} blocks on the device?`,
-        detail: `${edit.label} only fits if it ${big.how}: ${writes} writes${time}. Each line keeps its blocks in order, and block settings are kept.`,
-        yes: `Move ${res.moved.length} blocks`,
-        run: () => void apply()
+      // a selected block that is changed stays selected as the block that replaces it
+      const follow = a.kind === 'replace' && editor.selected === a.block;
+      const write = async () => {
+        if ((await editor.applyGrid(edit.label, res.grid, res.moved, res.strategy)) && follow) editor.select(b.effectId);
       };
+      // An add that moves two blocks or more to make room (pushing them along their row, sliding them into
+      // spare columns, or rows over at the top or bottom of the grid) asks first, as its yellow bar said.
+      const big = bigMove(res, grid, nameOf, vertical);
+      if (!big) void write();
+      else askMove(res.moved.length, `${edit.label} only fits if it ${big.how}: ${writeCost(diffGrids(grid, res.grid).length)}. Each line keeps its blocks in order, and block settings are kept.`, write);
     } catch (e) {
       editor.error = (e as Error).message;
     }
@@ -291,8 +276,7 @@
     try {
       const edit = editFor(a, chain, stand!);
       if (!edit) return null;
-      const res = compileGrid(edit.chain, { rows: grid.rows, cols: grid.cols, model: grid.model, name: grid.name, prev: grid, hints: edit.hints });
-      return { edit, res, stand };
+      return { edit, res: compileOn(grid, edit.chain, { hints: edit.hints }), stand };
     } catch {
       return null;
     }
@@ -342,28 +326,7 @@
     return fit;
   }
 
-  /** Where a parallel lane lies on screen: above or below, or turned, left or right. */
-  const side = (dir: number) => (vertical ? (dir < 0 ? 'left of' : 'right of') : dir < 0 ? 'above' : 'below');
-  /** ", feeding Amp 1 and Amp 2": what an insert before or after a block takes over, when it is more than one. */
-  const andAll = (names: string[] | undefined, verb: string) => (names && names.length > 1 ? `, ${verb} ${listNames(names)}` : '');
-  const pickerTitle = (a: ChainAction) => {
-    switch (a.kind) {
-      case 'branch':
-        return `New branch ${side(a.dir)} ${nameOf(a.edge.from)} → ${nameOf(a.edge.to)}`;
-      case 'parallel':
-        return `Add ${side(a.dir)} ${nameOf(a.block)}, in parallel`;
-      case 'before':
-        return `Insert before ${nameOf(a.block)}` + andAll(editor.chain?.edges.filter((e) => e.to === a.block).map((e) => nameOf(e.from)), 'fed by');
-      case 'after':
-        return `Insert after ${nameOf(a.block)}` + andAll(editor.chain?.edges.filter((e) => e.from === a.block).map((e) => nameOf(e.to)), 'feeding');
-      case 'replace':
-        return `Change ${nameOf(a.block)} to…`;
-      case 'first':
-        return 'Add the first block';
-      default:
-        return 'Add block';
-    }
-  };
+  const pickerTitle = (a: ChainAction) => (editor.chain ? describeAdd(a, editor.chain, vertical) : 'Add block');
 
   const used = $derived(new Set(editor.chain?.blocks.map((b) => b.id) ?? []));
   const isLive = $derived(editor.device?.kind === 'live');
@@ -381,11 +344,10 @@
     const blocks = grid.cells.filter((c) => !c.isShunt).length;
     const shunts = grid.cells.length - blocks;
     const writes = diffGrids(grid, { ...grid, cells: [] }).length;
-    const time = isLive ? `, about ${Math.ceil(writes * 0.5)} s` : '';
     const what = `${blocks} block${blocks === 1 ? '' : 's'}${shunts ? ` and ${shunts} shunt${shunts === 1 ? '' : 's'}` : ''}`;
     confirmBox = {
       title: `Clear ${thisPreset}'s grid?`,
-      detail: `Takes all ${what} off the grid, with their cables: ${writes} writes${time}. Undo puts them back, block settings and all. Revert reloads the preset as stored.`,
+      detail: `Takes all ${what} off the grid, with their cables: ${writeCost(writes)}. Undo puts them back, block settings and all. Revert reloads the preset as stored.`,
       yes: 'Clear the grid',
       run: () => void editor.clear()
     };
@@ -522,7 +484,7 @@
       class="stage"
       bind:this={stage}
       onpointerdown={(ev) => {
-        if (ev.button === 0 && !(ev.target as HTMLElement).closest('.block:not(.slot), .edge-bar, button, .port')) editor.select(null);
+        if (ev.button === 0 && !(ev.target as HTMLElement).closest('.block:not(.start), .edge-bar, button, .port')) editor.select(null);
       }}
     >
       {#if editor.layout && editor.chain}

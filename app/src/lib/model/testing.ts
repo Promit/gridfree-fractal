@@ -2,7 +2,7 @@
 import type { BlockInfo, Grid } from './types';
 import { gridToChain } from './chain';
 import { compileGrid } from './compile';
-import { branchFromEdge, insertOnEdge, parallelTo, removeBlock, seedChain } from './ops';
+import { branchFromEdge, centreCell, insertOnEdge, parallelTo, removeBlock } from './ops';
 import catalogJson from '../data/fm9-blocks.json';
 
 const catalog = catalogJson as BlockInfo[];
@@ -23,8 +23,15 @@ export function randomGrid(r: () => number, rows: number, cols: number): Grid {
   const pick = <T,>(xs: T[]) => xs[Math.floor(r() * xs.length)];
   const pool = catalog.filter((b) => b.family !== 'input' && b.family !== 'output' && b.family !== 'shunt').sort(() => r() - 0.5);
   const opts = { rows, cols, model: rows === 6 ? 'fm9' : 'fm3', name: 'fuzz' };
-  const seed = seedChain(byName('Input 1'), byName('Output 1'), rows);
-  let res = compileGrid(seed.chain, { ...opts, hints: seed.hints });
+  // Input → Output on the grid's middle row, from the first column
+  const [input, output] = [byName('Input 1'), byName('Output 1')];
+  const block = (b: BlockInfo) => ({ id: b.effectId, name: b.name, family: b.family });
+  const { row } = centreCell(rows, cols);
+  const hints = new Map([
+    [input.effectId, { row, col: 0 }],
+    [output.effectId, { row, col: 1 }]
+  ]);
+  let res = compileGrid({ blocks: [block(input), block(output)], edges: [{ from: input.effectId, to: output.effectId }] }, { ...opts, hints });
   if (!res.ok) throw new Error(res.error);
   let grid = res.grid;
   const steps = 3 + Math.floor(r() * (rows === 6 ? 14 : 9));

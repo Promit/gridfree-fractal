@@ -3,8 +3,7 @@
 //  - clearing a cell drops the cables into it and out of it
 //  - a block can be on the grid once, so a move is clear-then-place (its settings survive)
 import type { Grid, GridCell, WriteOp } from './types';
-
-const key = (row: number, col: number) => `${row},${col}`;
+import { SHUNT_BASE, cellKey as key } from './types';
 
 export function diffGrids(from: Grid, to: Grid): WriteOp[] {
   const before = new Map(from.cells.map((c) => [key(c.row, c.col), c]));
@@ -43,7 +42,7 @@ export function diffGrids(from: Grid, to: Grid): WriteOp[] {
 /** Order-free fingerprint of a grid's occupants and cabling, for "did the device end up where we meant". */
 export function gridSignature(grid: Grid): string {
   return grid.cells
-    .map((c: GridCell) => `${c.row},${c.col}:${c.effectId}<${[...c.fromRows].sort((a, b) => a - b).join('')}`)
+    .map((c: GridCell) => `${c.row},${c.col}:${c.effectId}<${[...c.fromRows].sort((a, b) => a - b).join('.')}`)
     .sort()
     .join(' ');
 }
@@ -59,11 +58,11 @@ export function applyOps(grid: Grid, ops: WriteOp[], nameOf: (blockId: number) =
   for (const op of ops) {
     if (op.kind === 'clear') clear(op.row, op.col);
     else if (op.kind === 'place') {
-      if (op.blockId < 1024 && cells.some((x) => x.effectId === op.blockId && !(x.row === op.row && x.col === op.col))) {
+      if (op.blockId < SHUNT_BASE && cells.some((x) => x.effectId === op.blockId && !(x.row === op.row && x.col === op.col))) {
         throw new Error(`${nameOf(op.blockId)} is already placed — move it instead (409)`);
       }
       if (at(op.row, op.col)) clear(op.row, op.col);
-      cells.push({ row: op.row, col: op.col, effectId: op.blockId, name: nameOf(op.blockId), isShunt: op.blockId >= 1024, fromRows: [] });
+      cells.push({ row: op.row, col: op.col, effectId: op.blockId, name: nameOf(op.blockId), isShunt: op.blockId >= SHUNT_BASE, fromRows: [] });
     } else {
       const src = at(op.srcRow, op.srcCol);
       const dest = at(op.destRow, op.srcCol + 1);

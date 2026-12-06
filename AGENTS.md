@@ -35,11 +35,11 @@ cover stacked rows, spare columns, fan-out and fan-in), in both orientations (th
 - `app/src/lib/model/`: pure TypeScript, no UI. `chain.ts` (grid → chain), `layout.ts` (chain → screen
   positions), `ops.ts` (edits on the chain), `compile.ts` (chain → grid), `move.ts` (drag-and-drop targets),
   `diff.ts` (grid → writes, and the device's write rules), `feedback.ts`. Tests sit beside each file
-  (`*.test.ts`); `testing.ts` has random-grid helpers. `layout-flow.ts` lays out a chain that has no grid
-  positions yet. `gaps.ts` is no longer used by the UI.
+  (`*.test.ts`); `testing.ts` has random-grid helpers.
 - `app/src/lib/ui/`: `ChainView.svelte` (the chain: tiles, wires, add bars, drop and connect targets),
-  `bigMove.ts` (which edits count as big moves, and their wording), `actions.ts` (the actions the view raises),
-  the block picker, menus, the device grid and the write log.
+  `chainGeometry.ts` (where it draws tiles and wires, in either orientation), `bigMove.ts` (which edits count
+  as big moves, and their wording), `actions.ts` (the actions the view raises, and the words for where an add
+  goes), the block picker, menus, the device grid and the write log.
 - `app/src/App.svelte`: turns actions into edits, works out whether each one fits before it is offered, and
   asks before big moves. `app/src/lib/editor.svelte.ts`: editor state, the edit lock, undo and the write queue.
 - `app/src/lib/device/`: the `Device` interface, `MockDevice`, and Browser Direct (`direct.ts`, `webmidi.ts`).
@@ -87,6 +87,9 @@ These protect the user's presets and are not negotiable:
 ## Git
 
 - Work on a branch, never directly on `main`. The maintainer merges into `main` after testing on hardware.
+- Branches are squash-merged: each lands on `main` as one commit, never fast-forwarded. When the work took
+  several branches, each built on the last, they land in order, one squash commit per branch. That commit's
+  message sums up the branch's own commits in the same style.
 - Don't push, and don't open pull requests, unless asked.
 - Commit subjects are short, imperative and say what changed for the user ("Offer only connections that can
   be made as connect targets"). The body says why, and what was checked.

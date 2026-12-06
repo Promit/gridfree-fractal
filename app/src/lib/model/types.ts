@@ -24,6 +24,9 @@ export interface Grid {
 /** Gen-3 shunt (routing cell) effect ids start here; every shunt needs its own id. */
 export const SHUNT_BASE = 1024;
 
+/** A grid cell as a map key. */
+export const cellKey = (row: number, col: number) => `${row},${col}`;
+
 /** One placeable block from the device catalog (`GET /blocks`). */
 export interface BlockInfo {
   effectId: number;

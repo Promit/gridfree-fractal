@@ -1,6 +1,7 @@
 // Device grid → signal chain. Shunts are pure wiring, so they are followed through and dropped:
 // the chain keeps only real blocks and which block feeds which.
 import type { BlockInfo, Chain, ChainBlock, Edge, Grid, GridCell } from './types';
+import { cellKey as key } from './types';
 
 export function familyOf(effectId: number, name: string, catalog?: BlockInfo[]): string {
   const hit = catalog?.find((b) => b.effectId === effectId);
@@ -8,7 +9,8 @@ export function familyOf(effectId: number, name: string, catalog?: BlockInfo[]):
   return name.replace(/\s*\d+$/, '').trim().toLowerCase().replace(/[^a-z]+/g, '');
 }
 
-const key = (row: number, col: number) => `${row},${col}`;
+/** A block's name, or its id for one the chain doesn't have. */
+export const blockName = (chain: Chain, id: number) => chain.blocks.find((b) => b.id === id)?.name ?? `#${id}`;
 
 export function gridToChain(grid: Grid, catalog?: BlockInfo[]): Chain {
   const byPos = new Map<string, GridCell>(grid.cells.map((c) => [key(c.row, c.col), c]));
@@ -72,11 +74,11 @@ export function topoOrder(chain: Chain, priority?: (id: number) => number): numb
   return order;
 }
 
-/** Is `to` reachable from `from` along the chain's edges? */
 /** Whether from → to could be added: not one block to itself, not there already, and not a loop back. */
 export const connectable = (chain: Chain, from: number, to: number) =>
   from !== to && !chain.edges.some((e) => e.from === from && e.to === to) && !reaches(chain, to, from);
 
+/** Is `to` reachable from `from` along the chain's edges? */
 export function reaches(chain: Chain, from: number, to: number): boolean {
   const stack = [from];
   const seen = new Set<number>();
