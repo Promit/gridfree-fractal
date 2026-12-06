@@ -1,6 +1,7 @@
-// An add that only fits by moving other blocks out of the way (rows sliding over at the top or bottom of
-// the grid, or blocks squeezed into spare columns) is a big move: drawn yellow, with a tip that says what
-// moves, and it asks before it writes anything. So is a drop that moves any block but the one dropped.
+// An add that moves two or more blocks out of the way (pushed along their row, squeezed into spare
+// columns, or rows sliding over at the top or bottom of the grid) is a big move: drawn yellow, with a tip
+// that says what moves, and it asks before it writes anything. So is a drop that moves any block but the
+// one dropped.
 
 /** "a", "a and b", "a, b and c". */
 export const listNames = (ns: string[]) => (ns.length < 2 ? ns.join('') : `${ns.slice(0, -1).join(', ')} and ${ns.at(-1)}`);
@@ -16,9 +17,10 @@ export interface BigMove {
 
 type Compiled = { strategy: 'stable' | 'compact' | 'slide'; slid?: -1 | 1; moved: number[] };
 
-/** Whether a compiled add is a big move, and what it moves. Pushing blocks along their row to make room is not. */
+/** Whether a compiled add is a big move, and what it moves: two blocks or more, however they make room. One
+ *  block nudged along its row is not. */
 export function bigMove(r: Compiled, nameOf: (id: number) => string, writes: number, vertical: boolean): BigMove | null {
-  if (r.strategy === 'stable' || r.moved.length < 2) return null;
+  if (r.moved.length < 2) return null;
   return describe(r, r.moved, nameOf, writes, vertical);
 }
 

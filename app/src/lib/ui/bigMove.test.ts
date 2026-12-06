@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { bigDrop, bigMove } from './bigMove';
 import { moveOptions } from '../model/move';
+import { compileGrid } from '../model/compile';
+import { insertOnEdge } from '../model/ops';
+import type { Grid } from '../model/types';
 import { MOCK_PRESETS } from '../presets';
 import { gridToChain } from '../model/chain';
 import type { BlockInfo } from '../model/types';
@@ -10,10 +13,26 @@ const catalog = catalogJson as BlockInfo[];
 const nameOf = (id: number) => `#${id}`;
 
 describe('big moves', () => {
-  it('an add is big only when it slides or squeezes other blocks, not when it pushes them along', () => {
-    expect(bigMove({ strategy: 'stable', moved: [1, 2, 3] }, nameOf, 5, false)).toBeNull();
+  it('an add is big when it moves two blocks or more, however they make room', () => {
+    expect(bigMove({ strategy: 'stable', moved: [1] }, nameOf, 5, false)).toBeNull();
     expect(bigMove({ strategy: 'compact', moved: [1] }, nameOf, 5, false)).toBeNull();
+    expect(bigMove({ strategy: 'stable', moved: [1, 2, 3] }, nameOf, 5, false)).toMatchObject({ short: 'moves 3 blocks', how: 'pushes #1, #2 and #3 along' });
     expect(bigMove({ strategy: 'slide', slid: 1, moved: [1, 2] }, nameOf, 5, false)?.how).toBe('slides #1 and #2 down a row');
+  });
+
+  it('an insert that pushes the rest of the line along is big (Shunts, its spare columns filled)', () => {
+    const info = (n: string) => catalog.find((b) => b.name === n)!;
+    let g: Grid = MOCK_PRESETS.find((m) => m.id === 'slots')!.grid();
+    const add = (from: string, to: string, x: string) => {
+      const e = insertOnEdge(gridToChain(g, catalog), { from: info(from).effectId, to: info(to).effectId }, info(x));
+      const r = compileGrid(e.chain, { rows: g.rows, cols: g.cols, model: g.model, name: g.name, prev: g, hints: e.hints });
+      if (!r.ok) throw new Error(r.error);
+      g = r.grid;
+      return bigMove(r, nameOf, 0, false);
+    };
+    expect(add('Compressor 1', 'Drive 1', 'Chorus 1')).toBeNull(); // into a spare column
+    expect(add('Chorus 1', 'Drive 1', 'Flanger 1')).toBeNull(); // the other one
+    expect(add('Input 1', 'Compressor 1', 'Phaser 1')?.short).toBe('moves 6 blocks'); // Compressor 1 on to the Amps
   });
 
   it('a drop is big whenever a block other than the dropped one moves, whatever made the room', () => {

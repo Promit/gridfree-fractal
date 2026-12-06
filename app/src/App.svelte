@@ -243,8 +243,8 @@
       const apply = async () => {
         if ((await editor.apply(edit)) && follow) editor.select(b.effectId);
       };
-      // Adds normally push blocks along their row; one that only fits by moving other blocks out of the
-      // way (sliding them into spare columns, or rows over at the top or bottom of the grid) asks first.
+      // An add that moves two blocks or more to make room (pushing them along their row, sliding them into
+      // spare columns, or rows over at the top or bottom of the grid) asks first, as its yellow + said.
       const grid = editor.grid;
       const res = grid && compileGrid(edit.chain, { rows: grid.rows, cols: grid.cols, model: grid.model, name: grid.name, prev: grid, hints: edit.hints });
       const writes = grid && res?.ok ? diffGrids(grid, res.grid).length : 0;
