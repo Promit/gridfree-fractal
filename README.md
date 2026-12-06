@@ -33,7 +33,15 @@ as the hardware (listed below), so edits behave the same offline.
 Live editing starts **locked**. The lock button allows edits to the preset loaded *right now* only. Before every
 batch of writes the editor checks the preset number again, and it locks itself if the preset changes, whether
 from the front panel or anywhere else (it polls every 4 s). Writes go to the edit buffer only. The editor never
-stores presets or switches between them.
+stores presets or switches to another one.
+
+The **Preset** menu has **Clear** and **Revert**. Both ask first, and both need editing unlocked.
+- **Clear** takes every block, shunt and cable off the grid. Undo puts them back.
+- **Revert** reloads the loaded preset as it is stored on the unit, by selecting that same preset again. It drops
+  every unsaved change, grid and block settings alike, wherever it was made, along with the undo history.
+
+The **Block** menu's Cut, Copy and Paste aren't available yet. While a batch of writes runs, the app takes no input
+and shows its progress: a click mid-batch could otherwise start another edit on a grid that is about to change.
 
 An add or a drop that only fits by moving other blocks out of the way shows in **yellow**: its button, or its
 drop target while dragging. Its tip says what moves and how many writes it takes. That happens when a block goes

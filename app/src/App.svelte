@@ -19,6 +19,7 @@
   import BlockPicker from './lib/ui/BlockPicker.svelte';
   import GridMini from './lib/ui/GridMini.svelte';
   import OpLog from './lib/ui/OpLog.svelte';
+  import MenuBar, { type Menu } from './lib/ui/MenuBar.svelte';
 
   /** The hosted demo: offline presets only, opening on the first. */
   const OFFLINE = import.meta.env.VITE_OFFLINE === '1';
@@ -388,7 +389,74 @@
   const used = $derived(new Set(editor.chain?.blocks.map((b) => b.id) ?? []));
   const isLive = $derived(editor.device?.kind === 'live');
 
+  /** "preset 402", or offline "this preset". */
+  const thisPreset = $derived(editor.preset?.number != null ? `preset ${editor.preset.number}` : 'this preset');
+  /** Why a preset command is greyed out, or null when it can run. */
+  const presetBlocked = $derived(
+    !editor.grid ? 'No preset is open' : editor.busy ? 'Busy' : !editor.canEdit ? `Editing is locked: unlock ${thisPreset} first` : null
+  );
+
+  function askClear() {
+    const grid = editor.grid;
+    if (!grid || presetBlocked) return;
+    const blocks = grid.cells.filter((c) => !c.isShunt).length;
+    const shunts = grid.cells.length - blocks;
+    const writes = diffGrids(grid, { ...grid, cells: [] }).length;
+    const time = isLive ? `, about ${Math.ceil(writes * 0.5)} s` : '';
+    const what = `${blocks} block${blocks === 1 ? '' : 's'}${shunts ? ` and ${shunts} shunt${shunts === 1 ? '' : 's'}` : ''}`;
+    confirmBox = {
+      title: `Clear ${thisPreset}'s grid?`,
+      detail: `Takes all ${what} off the grid, with their cables: ${writes} writes${time}. Undo puts them back, block settings and all. Revert reloads the preset as stored.`,
+      yes: 'Clear the grid',
+      run: () => void editor.clear()
+    };
+  }
+
+  function askRevert() {
+    if (presetBlocked) return;
+    confirmBox = {
+      title: `Revert ${thisPreset}?`,
+      detail: isLive
+        ? `Reloads ${thisPreset} as it is stored on the unit. Every change that hasn't been saved on the unit is lost, grid and block settings alike, whether made here, on the unit or in another editor. This can't be undone.`
+        : `Reloads ${thisPreset} as it was opened. Every edit is lost, and this can't be undone.`,
+      yes: 'Revert',
+      run: () => void editor.revert()
+    };
+  }
+
+  const NOT_YET = 'Not available yet';
+  const menus = $derived<Menu[]>([
+    {
+      label: 'Preset',
+      items: [
+        {
+          label: 'Clear…',
+          disabled: !!presetBlocked || !editor.grid?.cells.length,
+          title: presetBlocked ?? (editor.grid?.cells.length ? 'Take every block, shunt and cable off the grid' : 'The grid is empty'),
+          run: askClear
+        },
+        { label: 'Revert…', disabled: !!presetBlocked, title: presetBlocked ?? 'Reload the preset as stored, dropping every unsaved change', run: askRevert }
+      ]
+    },
+    {
+      label: 'Block',
+      items: [
+        { label: 'Cut', shortcut: 'Ctrl+X', disabled: true, title: NOT_YET },
+        { label: 'Copy', shortcut: 'Ctrl+C', disabled: true, title: NOT_YET },
+        { label: 'Paste', shortcut: 'Ctrl+V', disabled: true, title: NOT_YET }
+      ]
+    }
+  ]);
+
+  /** The progress bar's fill, in percent. */
+  const progressPct = $derived(editor.progress?.total ? Math.round((100 * editor.progress.done) / editor.progress.total) : 0);
+
   function keydown(ev: KeyboardEvent) {
+    // writes running: nothing else until they are done (the app is inert meanwhile)
+    if (editor.progress) {
+      ev.preventDefault();
+      return;
+    }
     if (confirmBox && ev.key === 'Escape') {
       ev.preventDefault(); // handled: the chain view leaves the selection alone
       confirmBox = null;
@@ -410,9 +478,12 @@
 
 <svelte:window onkeydown={keydown} onpointerdowncapture={(ev) => (touch = ev.pointerType !== 'mouse')} />
 
-<div class="app">
+<!-- while writes run, the app takes no input (inert): a click or a key mid-batch could start another edit
+     against a grid that is about to change -->
+<div class="app" inert={!!editor.progress}>
   <header>
     <div class="brand">Chain<span>for Fractal gen-3</span></div>
+    <MenuBar {menus} />
     <select value={source} onchange={(e) => choose(e.currentTarget.value)}>
       {#if directSupported}
         <optgroup label="Live device">
@@ -549,6 +620,21 @@
           run();
         }}>{confirmBox.yes}</button
       >
+    </div>
+  </div>
+{/if}
+
+{#if editor.progress}
+  {@const pr = editor.progress}
+  <div class="blocker" role="alertdialog" aria-modal="true" aria-labelledby="progress-title" aria-describedby="progress-step">
+    <div class="progress-card">
+      <div class="progress-title" id="progress-title">{pr.label}</div>
+      <div class="bar" class:indeterminate={!pr.total} role="progressbar" aria-valuemin={0} aria-valuemax={pr.total || undefined} aria-valuenow={pr.total ? pr.done : undefined}>
+        <span style:width={pr.total ? `${progressPct}%` : undefined}></span>
+      </div>
+      <div class="progress-step" id="progress-step">
+        {pr.step}{#if pr.total}<span class="count">{pr.done} of {pr.total} writes</span>{/if}
+      </div>
     </div>
   </div>
 {/if}
@@ -762,6 +848,83 @@
   }
   footer b {
     color: var(--accent);
+  }
+  /* writes running: covers the app at once, but dims it and shows the bar only after a moment, so a
+     batch that finishes quickly doesn't flash */
+  .blocker {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    display: grid;
+    place-items: center;
+    cursor: progress;
+    animation: blocker-dim 0.2s ease 0.3s both;
+  }
+  @keyframes blocker-dim {
+    from {
+      background: transparent;
+    }
+    to {
+      background: rgb(0 0 0 / 0.35);
+    }
+  }
+  .progress-card {
+    width: min(380px, calc(100vw - 32px));
+    padding: 16px 18px 14px;
+    background: var(--panel);
+    border: 1px solid var(--tile-border);
+    border-radius: 10px;
+    box-shadow: 0 14px 40px rgb(0 0 0 / 0.55);
+    animation: progress-in 0.15s ease 0.3s both;
+  }
+  @keyframes progress-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
+  .progress-title {
+    font-weight: 600;
+    margin-bottom: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .bar {
+    height: 6px;
+    border-radius: 3px;
+    background: var(--tile);
+    overflow: hidden;
+  }
+  .bar span {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+    border-radius: 3px;
+    transition: width 0.25s ease;
+  }
+  .bar.indeterminate span {
+    width: 35%;
+    animation: progress-slide 1.1s ease-in-out infinite;
+  }
+  @keyframes progress-slide {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(290%);
+    }
+  }
+  .progress-step {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 8px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .count {
+    font-variant-numeric: tabular-nums;
   }
 
   /* fingers: controls at least about 44 px */

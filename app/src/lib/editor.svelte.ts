@@ -22,12 +22,24 @@ export interface LogEntry {
 
 let logSeq = 0;
 
+/** A batch of writes running, during which the app takes no input: what it is and how far it has got.
+ *  `total` 0 when there is nothing to count (a revert is one reload). */
+export interface Progress {
+  label: string;
+  done: number;
+  total: number;
+  /** "Writing", "Checking", …: the step it is on. */
+  step: string;
+}
+
 export class Editor {
   device = $state<Device | null>(null);
   grid = $state<Grid | null>(null);
   catalog = $state<BlockInfo[]>([]);
   preset = $state<PresetRef | null>(null);
   busy = $state<string | null>(null);
+  /** Writes in progress: the app shows a progress bar and takes no input until they are done. */
+  progress = $state<Progress | null>(null);
   error = $state<string | null>(null);
   log = $state<LogEntry[]>([]);
   /** Live writes are allowed only for the preset number the user unlocked. */
@@ -125,6 +137,63 @@ export class Editor {
 
   undoStack = $state<{ label: string; grid: Grid }[]>([]);
 
+  /** Take every block, shunt and cable off the grid. Undo puts them back, block settings and all. */
+  async clear() {
+    const grid = this.grid;
+    if (!grid?.cells.length) return;
+    const n = grid.cells.filter((c) => !c.isShunt).length;
+    await this.applyGrid(`Clear the grid (${n} block${n === 1 ? '' : 's'})`, { ...grid, cells: [] }, []);
+  }
+
+  /**
+   * Reload the preset as it is stored on the unit, dropping every unsaved change to it: grid and block
+   * settings, whether made here, on the unit or in another editor. The undo history goes with them.
+   * Only for the preset loaded and unlocked now; it is never used to load another.
+   */
+  async revert(): Promise<boolean> {
+    const dev = this.device;
+    if (!dev || !this.grid || this.busy) return false;
+    if (!this.canEdit) {
+      this.error = 'Editing is locked. Unlock it for this preset first.';
+      return false;
+    }
+    const entry: LogEntry = { id: ++logSeq, at: new Date(), label: 'Revert to the stored preset', ops: [], done: 0, status: 'running', moved: [] };
+    this.log = [entry, ...this.log].slice(0, 50);
+    const live = () => this.log.find((l) => l.id === entry.id)!;
+    await this.#run('Reverting…', async () => {
+      this.progress = { label: 'Reverting to the stored preset', done: 0, total: 0, step: 'Reloading the preset' };
+      try {
+        const number = await this.#samePreset(dev, live);
+        await dev.revert(number);
+        this.progress = { ...this.progress, step: 'Reading the grid back' };
+      } catch (e) {
+        if (live().status === 'running') live().status = 'error';
+        live().note ??= (e as Error).message;
+        throw e;
+      } finally {
+        await this.refresh(true);
+      }
+      this.undoStack = [];
+      live().status = 'ok';
+      live().note = 'Reloaded as stored on the unit. Undo history cleared.';
+    });
+    return live().status === 'ok';
+  }
+
+  /** Live: the preset loaded now is still the one unlocked (else lock, and refuse). Its number. */
+  async #samePreset(dev: Device, live: () => LogEntry): Promise<number | null> {
+    if (dev.kind !== 'live') return this.preset?.number ?? null;
+    const p = await dev.preset();
+    if (p.number !== this.unlockedPreset) {
+      this.unlockedPreset = null;
+      live().status = 'error';
+      live().note = 'Nothing written: the preset changed.';
+      await this.refresh(true);
+      throw new Error(`Preset changed to ${p.number} (${p.name}); edits were locked and nothing was written.`);
+    }
+    return p.number;
+  }
+
   /** Write the grid back to how it was before the last edit. */
   async undo() {
     const last = this.undoStack.at(-1);
@@ -148,23 +217,17 @@ export class Editor {
     if (!ops.length) return false;
 
     await this.#run(`${label}…`, async () => {
-      if (dev.kind === 'live') {
-        const p = await dev.preset();
-        if (p.number !== this.unlockedPreset) {
-          this.unlockedPreset = null;
-          live().status = 'error';
-          live().note = 'Nothing written: the preset changed.';
-          await this.refresh(true);
-          throw new Error(`Preset changed to ${p.number} (${p.name}); edits were locked and nothing was written.`);
-        }
-      }
+      this.progress = { label, done: 0, total: ops.length, step: 'Checking the preset' };
+      await this.#samePreset(dev, live);
       // show the result right away; the read-back below replaces it with what the device really holds
       this.#setGrid(target);
       try {
         for (const op of ops) {
+          this.progress = { label, done: live().done, total: ops.length, step: 'Writing' };
           await dev.write(op);
           live().done++;
         }
+        this.progress = { label, done: ops.length, total: ops.length, step: 'Reading the grid back' };
       } catch (e) {
         live().status = 'error';
         live().note = (e as Error).message;
@@ -216,6 +279,7 @@ export class Editor {
       this.error = (e as Error).message;
     } finally {
       this.busy = null;
+      this.progress = null;
     }
   }
 }

@@ -6,6 +6,7 @@ import { MockDevice } from './device/device';
 import { MOCK_PRESETS } from './presets';
 import { insertOnEdge, removeBlock, replaceBlock } from './model/ops';
 import { planMove } from './model/move';
+import { gridSignature } from './model/diff';
 
 const AMP = 58;
 const CAB = 62;
@@ -18,6 +19,45 @@ async function open(id = 'gift') {
   return editor;
 }
 const info = (e: Editor, name: string) => e.catalog.find((b) => b.name === name)!;
+
+describe('clear and revert', () => {
+  it('clears the whole grid, and undo puts it back', async () => {
+    const e = await open();
+    const before = structuredClone(e.grid!);
+    await e.clear();
+    expect(e.grid!.cells).toEqual([]);
+    expect(e.log[0].status).toBe('ok');
+    expect(e.log[0].ops.every((op) => op.kind === 'clear')).toBe(true);
+    await e.undo();
+    expect(gridSignature(e.grid!)).toBe(gridSignature(before));
+    expect(e.log[0]).toMatchObject({ label: expect.stringMatching(/^Undo: Clear the grid/), status: 'ok' });
+  });
+
+  it('reverts to the preset as stored, dropping edits and the undo history', async () => {
+    const e = await open();
+    const stored = structuredClone(e.grid!);
+    await e.apply(removeBlock(e.chain!, DRV));
+    await e.clear();
+    expect(e.undoStack.length).toBe(2);
+    expect(await e.revert()).toBe(true);
+    expect(e.grid).toEqual(stored);
+    expect(e.undoStack).toEqual([]);
+    expect(e.log[0]).toMatchObject({ label: 'Revert to the stored preset', status: 'ok' });
+  });
+
+  it('reports progress while it writes, and none once done', async () => {
+    const e = await open();
+    const seen: string[] = [];
+    const watch = setInterval(() => e.progress && seen.push(`${e.progress.step} ${e.progress.done}/${e.progress.total}`), 1);
+    const p = new MockDevice('slow', e.grid!, 5);
+    await e.open(p);
+    await e.clear();
+    clearInterval(watch);
+    expect(seen.some((s) => s.startsWith('Writing'))).toBe(true);
+    expect(e.progress).toBeNull();
+    expect(e.busy).toBeNull();
+  });
+});
 
 describe('block selection', () => {
   it('selects a block in the preset, and nothing else', async () => {

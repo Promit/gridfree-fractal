@@ -16,6 +16,9 @@ export interface Device {
   readGrid(): Promise<Grid>;
   /** Send one write. The caller sequences them and re-reads the grid afterwards. */
   write(op: WriteOp): Promise<void>;
+  /** Reload preset `number`, the one loaded now, as it is stored, dropping every unsaved change to it.
+   *  The caller checks first that it is the loaded preset: this never loads another one. */
+  revert(number: number | null): Promise<void>;
 }
 
 export const bundledCatalog = catalogJson as BlockInfo[];
@@ -23,7 +26,10 @@ export const bundledCatalog = catalogJson as BlockInfo[];
 export class MockDevice implements Device {
   readonly kind = 'mock';
   #grid: Grid;
+  /** The preset as stored: what it was opened with. */
+  readonly #stored: Grid;
   constructor(readonly label: string, grid: Grid, readonly writeDelayMs = 40) {
+    this.#stored = structuredClone(grid);
     this.#grid = structuredClone(grid);
   }
   async catalog() {
@@ -39,6 +45,10 @@ export class MockDevice implements Device {
     await new Promise((r) => setTimeout(r, this.writeDelayMs));
     const nameOf = (id: number) => (id >= 1024 ? 'Shunt' : (bundledCatalog.find((b) => b.effectId === id)?.name ?? `#${id}`));
     this.#grid = applyOps(this.#grid, [op], nameOf);
+  }
+  async revert() {
+    await new Promise((r) => setTimeout(r, this.writeDelayMs * 4));
+    this.#grid = structuredClone(this.#stored);
   }
 }
 
@@ -137,5 +147,10 @@ export class ForgeFxDevice implements Device {
     if (op.kind === 'clear') await this.#json('PUT', '/preset/grid/cell', { row: op.row + 1, col: op.col + 1, blockId: 0 });
     else if (op.kind === 'place') await this.#json('PUT', '/preset/grid/cell', { row: op.row + 1, col: op.col + 1, blockId: op.blockId });
     else await this.#json('POST', '/preset/grid/cable', { srcRow: op.srcRow + 1, srcCol: op.srcCol + 1, destRow: op.destRow + 1, connect: op.connect });
+  }
+  async revert(number: number | null) {
+    // selecting the preset that is loaded already reloads it from flash (ForgeFX's own reloadPreset does this)
+    if (number === null) throw new DeviceError('No preset number to revert to');
+    await this.#json('POST', '/preset/select', { number });
   }
 }

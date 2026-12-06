@@ -20,7 +20,10 @@
     <summary>
       <span class="st">{icon[entry.status]}</span>
       <span class="label">{entry.label}</span>
-      <span class="n">{entry.status === 'running' ? `${entry.done}/${entry.ops.length}` : `${entry.ops.length} writes`}</span>
+      <!-- a revert is one reload, not grid writes: no count -->
+      {#if entry.ops.length || entry.status === 'noop'}
+        <span class="n">{entry.status === 'running' ? `${entry.done}/${entry.ops.length}` : `${entry.ops.length} writes`}</span>
+      {/if}
     </summary>
     {#if entry.note}<div class="note">{entry.note}</div>{/if}
     {#if entry.moved.length}<div class="note">Moved: {entry.moved.join(', ')}</div>{/if}
