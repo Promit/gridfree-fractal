@@ -11,7 +11,7 @@
   import { diffGrids } from './lib/model/diff';
   import { branchAtShunt, branchFromEdge, connectAll, insertAfter, insertAtShunt, insertBefore, insertOnEdge, parallelTo, removeBlock, removeEdge, replaceBlock, seedChain } from './lib/model/ops';
   import { needsPicker, type ChainAction } from './lib/ui/actions';
-  import { bigMove, listNames, type BigMove } from './lib/ui/bigMove';
+  import { bigDrop, bigMove, listNames, type BigMove } from './lib/ui/bigMove';
   import type { ChainEdit } from './lib/model/ops';
   import { closeGaps, withGaps } from './lib/model/gaps';
   import { moveOptions, planMove, type MoveTarget } from './lib/model/move';
@@ -177,7 +177,9 @@
         const gaps = editor.gapped?.gaps;
         const sources = gaps?.get(action.from)?.froms ?? [action.from];
         const target = gaps?.get(action.to)?.to ?? action.to;
-        void editor.apply(connectAll(chain, sources.map((from) => ({ from, to: target }))));
+        // a drop onto a block it already feeds does nothing, without a word
+        const fresh = sources.filter((from) => !chain.edges.some((e) => e.from === from && e.to === target));
+        if (fresh.length) void editor.apply(connectAll(chain, fresh.map((from) => ({ from, to: target }))));
       }
       else if (action.kind === 'closeGap') closeSlots(action.gaps);
       else if (action.kind === 'move') moveBlock(action.block, action.target);
@@ -238,7 +240,7 @@
   const optionsFor = (id: number) => {
     const grid = editor.grid;
     if (!editor.chain || !grid) return [];
-    return moveOptions(editor.chain, grid, id).map((p) => (p.ok ? { ...p, big: bigMove(p, nameOf, diffGrids(grid, p.grid).length, vertical, p.block) } : p));
+    return moveOptions(editor.chain, grid, id).map((p) => (p.ok ? { ...p, big: bigDrop(p, nameOf, diffGrids(grid, p.grid).length, vertical, p.block) } : p));
   };
 
   /** A dropped block. Worked out again against the grid as it is now; one block moving is applied at once, more asks first. */
@@ -251,11 +253,12 @@
       editor.error = `Can't move ${nameOf(id)} there: ${plan.error}`;
       return;
     }
-    if (plan.moved.length <= 1) {
+    // the same test as the yellow target: a drop that moves only the dropped block just happens
+    const writes = diffGrids(grid, plan.grid).length;
+    if (!bigDrop(plan, nameOf, writes, vertical, id)) {
       void editor.applyGrid(plan.label, plan.grid, plan.moved);
       return;
     }
-    const writes = diffGrids(grid, plan.grid).length;
     const time = editor.device?.kind === 'live' ? `, about ${Math.ceil(writes * 0.5)} s` : '';
     confirmBox = {
       title: `Move ${plan.moved.length} blocks on the device?`,
