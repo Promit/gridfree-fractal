@@ -11,7 +11,8 @@ export type ChainAction =
   | { kind: 'replace'; block: number }
   | { kind: 'disconnect'; edge: Edge }
   | { kind: 'connect'; from: number; to: number }
-  | { kind: 'seed' }
+  /** The first block of an empty preset. */
+  | { kind: 'first' }
   | { kind: 'move'; block: number; target: MoveTarget };
 
-export const needsPicker = (a: ChainAction) => a.kind === 'replace' || a.kind === 'branch' || a.kind === 'parallel' || a.kind === 'before' || a.kind === 'after';
+export const needsPicker = (a: ChainAction) => a.kind === 'first' || a.kind === 'replace' || a.kind === 'branch' || a.kind === 'parallel' || a.kind === 'before' || a.kind === 'after';

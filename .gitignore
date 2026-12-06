@@ -1,4 +1,4 @@
-# vendor/forgefx-midi and vendor/ForgeFX are submodules (see README.md). Axis is only a reference UI,
+# vendor/forgefx-midi and vendor/ForgeFX are submodules (see DEVELOPING.md). Axis is only a reference UI,
 # cloned by hand if wanted, and not part of this repo.
 vendor/Axis/
 

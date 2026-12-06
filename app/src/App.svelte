@@ -9,7 +9,7 @@
   import { computeLayout } from './lib/model/layout';
   import { compileGrid } from './lib/model/compile';
   import { diffGrids } from './lib/model/diff';
-  import { branchFromEdge, connectAll, insertAfter, insertBefore, parallelTo, removeBlock, removeEdge, replaceBlock, seedChain } from './lib/model/ops';
+  import { branchFromEdge, connectAll, insertAfter, insertBefore, parallelTo, removeBlock, removeEdge, replaceBlock, firstBlock, centreCell } from './lib/model/ops';
   import { needsPicker, type ChainAction } from './lib/ui/actions';
   import { bigDrop, bigMove, listNames, type BigMove } from './lib/ui/bigMove';
   import type { ChainEdit } from './lib/model/ops';
@@ -171,23 +171,17 @@
       if (needsPicker(action)) picker = { action, at };
       else if (action.kind === 'remove') void editor.apply(removeBlock(chain, action.block));
       else if (action.kind === 'disconnect') void editor.apply(removeEdge(chain, action.edge));
-      else if (action.kind === 'connect') {
-        // a drop onto a block it already feeds does nothing, without a word
-        const { from, to } = action;
-        if (!chain.edges.some((e) => e.from === from && e.to === to)) void editor.apply(connectAll(chain, [{ from, to }]));
-      }
+      else if (action.kind === 'connect') connectBlocks(action.from, action.to);
       else if (action.kind === 'move') moveBlock(action.block, action.target);
-      else if (action.kind === 'seed') {
-        const find = (n: string) => editor.catalog.find((b) => b.name === n)!;
-        void editor.apply(seedChain(find('Input 1'), find('Output 1'), editor.grid?.rows ?? 6));
-      }
     } catch (e) {
       editor.error = (e as Error).message;
     }
   }
 
-  /** The edit an add-a-block action makes, once the block is chosen. */
+  /** The edit an add-a-block action (or a connection) makes, once the block is chosen. */
   function editFor(a: ChainAction, chain: Chain, b: BlockInfo): ChainEdit | null {
+    if (a.kind === 'connect') return connectAll(chain, [{ from: a.from, to: a.to }]);
+    if (a.kind === 'first') return editor.grid ? firstBlock(chain, b, centreCell(editor.grid.rows, editor.grid.cols)) : null;
     if (a.kind === 'branch') return branchFromEdge(chain, a.edge, b, a.dir);
     if (a.kind === 'parallel') return parallelTo(chain, a.block, b, a.dir);
     if (a.kind === 'before') return insertBefore(chain, a.block, b);
@@ -205,6 +199,28 @@
   };
 
   /** A dropped block. Worked out again against the grid as it is now; one block moving is applied at once, more asks first. */
+  /** Connect two blocks. The view offers only connections that can be made, so anything else (one
+   *  already there, a loop, one the grid can't route) does nothing, without a word. One that moves two
+   *  blocks or more to make room asks first, as its yellow target said. */
+  function connectBlocks(from: number, to: number) {
+    const grid = editor.grid;
+    const t = trial({ kind: 'connect', from, to });
+    if (!grid || !t?.res.ok) return;
+    const big = bigMove(t.res, grid, nameOf, vertical);
+    if (!big) {
+      void editor.apply(t.edit);
+      return;
+    }
+    const writes = diffGrids(grid, t.res.grid).length;
+    const time = editor.device?.kind === 'live' ? `, about ${Math.ceil(writes * 0.5)} s` : '';
+    confirmBox = {
+      title: `Move ${t.res.moved.length} blocks on the device?`,
+      detail: `${t.edit.label} only fits if it ${big.how}: ${writes} writes${time}. Each line keeps its blocks in order, and block settings are kept.`,
+      yes: `Move ${t.res.moved.length} blocks`,
+      run: () => void editor.apply(t.edit)
+    };
+  }
+
   function moveBlock(id: number, target: MoveTarget) {
     const chain = editor.chain;
     const grid = editor.grid;
@@ -271,9 +287,9 @@
     const grid = editor.grid;
     if (!chain || !grid) return null;
     const stand = editor.catalog.find((b) => !used.has(b.effectId) && b.family !== 'input' && b.family !== 'output');
-    if (!stand) return null;
+    if (!stand && a.kind !== 'connect') return null;
     try {
-      const edit = editFor(a, chain, stand);
+      const edit = editFor(a, chain, stand!);
       if (!edit) return null;
       const res = compileGrid(edit.chain, { rows: grid.rows, cols: grid.cols, model: grid.model, name: grid.name, prev: grid, hints: edit.hints });
       return { edit, res, stand };
@@ -290,7 +306,7 @@
     const c = t.res.ok ? gridToChain(t.res.grid, editor.catalog) : t.edit.chain;
     // the same yellow as the button that opened the picker, when the add only fits by moving others
     const big = t.res.ok && editor.grid ? bigMove(t.res, editor.grid, nameOf, vertical) : null;
-    return { chain: c, layout: computeLayout(c), ghost: t.stand.effectId, big };
+    return { chain: c, layout: computeLayout(c), ghost: t.stand?.effectId ?? null, big };
   });
 
   // Where the placeholder landed on screen, so the picker can sit beside it instead of over it.
@@ -342,6 +358,8 @@
         return `Insert after ${nameOf(a.block)}` + andAll(editor.chain?.edges.filter((e) => e.from === a.block).map((e) => nameOf(e.to)), 'feeding');
       case 'replace':
         return `Change ${nameOf(a.block)} to…`;
+      case 'first':
+        return 'Add the first block';
       default:
         return 'Add block';
     }
@@ -443,7 +461,7 @@
      against a grid that is about to change -->
 <div class="app" inert={!!editor.progress}>
   <header>
-    <div class="brand">Chain<span>for Fractal gen-3</span></div>
+    <div class="brand">GridFree<span>for Fractal gen-3</span></div>
     <MenuBar {menus} />
     <select value={source} onchange={(e) => choose(e.currentTarget.value)}>
       {#if directSupported}

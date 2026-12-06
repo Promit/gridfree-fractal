@@ -4,7 +4,7 @@ import { connectable, gridToChain } from './chain';
 import { computeLayout } from './layout';
 import { compileGrid } from './compile';
 import { applyOps, diffGrids, gridSignature } from './diff';
-import { branchFromEdge, insertOnEdge, parallelTo, removeBlock, removeEdge } from './ops';
+import { branchFromEdge, centreCell, firstBlock, insertOnEdge, parallelTo, removeBlock, removeEdge } from './ops';
 import { closeGaps, findGaps, findSlots, realEdge, withGaps } from './gaps';
 import giftOfTone from '../data/fixtures/fm9-gift-of-tone.json';
 import fm3Preset5 from '../data/fixtures/fm3-preset-5.json';
@@ -315,5 +315,19 @@ describe('connectable', () => {
     expect(connectable(chain, inp, inp)).toBe(false);
     // a skip ahead along the line is fine
     expect(connectable(chain, inp, out)).toBe(true);
+  });
+});
+
+describe('the first block of an empty preset', () => {
+  it('goes in the top left cell of the grid centre', () => {
+    expect(centreCell(6, 14)).toEqual({ row: 2, col: 6 });
+    expect(centreCell(4, 12)).toEqual({ row: 1, col: 5 });
+    const empty: Grid = { model: 'fm9', name: 'Empty', rows: 6, cols: 14, cells: [] };
+    const edit = firstBlock(gridToChain(empty, catalog), info('Amp 1'), centreCell(empty.rows, empty.cols));
+    const { after } = roundTrip(empty, edit);
+    expect(after.cells.map((c) => [c.row, c.col, nameOf(c.effectId)])).toEqual([[2, 6, 'Amp 1']]);
+  });
+  it('is only for an empty preset', () => {
+    expect(() => firstBlock(gridToChain(fm9, catalog), info('Amp 2'), { row: 2, col: 6 })).toThrow();
   });
 });

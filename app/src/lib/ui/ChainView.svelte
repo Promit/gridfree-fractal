@@ -71,9 +71,12 @@
   const blockById = $derived(new Map(chain.blocks.map((b) => [b.id, b])));
   const hasIn = (id: number) => chain.edges.some((e) => e.to === id);
   const hasOut = (id: number) => chain.edges.some((e) => e.from === id);
-  // a connection dot shows only when there is something to drag it to
-  const canFeedIn = (id: number) => chain.blocks.some((b) => connectable(chain, b.id, id));
-  const canFeedOut = (id: number) => chain.blocks.some((b) => connectable(chain, id, b.id));
+  // A connection that can be made: not there already, no loop, and the grid can route it (null when
+  // not; `big` when it only fits by moving other blocks). A connection dot shows only when there is
+  // something to drag it to, and only those blocks are targets while it is dragged.
+  const connectFit = (from: number, to: number) => (connectable(chain, from, to) ? canAdd({ kind: 'connect', from, to }) : null);
+  const canFeedIn = (id: number) => chain.blocks.some((b) => !!connectFit(b.id, id));
+  const canFeedOut = (id: number) => chain.blocks.some((b) => !!connectFit(id, b.id));
 
   function pathD(points: [number, number][]): string {
     // worked out along the flow (f) and across it (l), then laid down whichever way the view runs
@@ -211,7 +214,27 @@
   // draws a connection forward from this block; the input port (left edge) draws one backward,
   // from the block it is dropped on into this one.
   let canvas: HTMLDivElement;
-  let drag = $state<{ id: number; dir: 1 | -1; x: number; y: number } | null>(null);
+  let drag = $state<{ id: number; dir: 1 | -1; x: number; y: number; over: number | null } | null>(null);
+  /** The connection a drop on block `other` would make. */
+  const ends = (d: { id: number; dir: 1 | -1 }, other: number) => (d.dir === 1 ? { from: d.id, to: other } : { from: other, to: d.id });
+  // the blocks the dragged connection can go to, worked out once per drag (not per pointer move)
+  const dragKey = $derived(drag ? `${drag.id}:${drag.dir}` : '');
+  const connectTargets = $derived.by(() => {
+    const m = new Map<number, BigMove | null>();
+    if (!dragKey) return m;
+    const [id, dir] = dragKey.split(':').map(Number) as [number, 1 | -1];
+    for (const b of chain.blocks) {
+      if (b.id === id) continue;
+      const { from, to } = ends({ id, dir }, b.id);
+      const fit = connectFit(from, to);
+      if (fit) m.set(b.id, fit.big);
+    }
+    return m;
+  });
+  const blockAt = (ev: PointerEvent) => {
+    const el = (document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null)?.closest<HTMLElement>('[data-block]');
+    return el ? Number(el.dataset.block) : null;
+  };
   // One finger (or the mouse) drives a drag. Another finger coming down, or the browser taking the
   // touch for itself (pointercancel), calls it off.
   let dragPointer = -1;
@@ -220,7 +243,7 @@
     ev.preventDefault();
     const r = canvas.getBoundingClientRect();
     dragPointer = ev.pointerId;
-    drag = { id, dir, x: (ev.clientX - r.left) / scale, y: (ev.clientY - r.top) / scale };
+    drag = { id, dir, x: (ev.clientX - r.left) / scale, y: (ev.clientY - r.top) / scale, over: null };
     window.addEventListener('pointermove', moveDrag);
     window.addEventListener('pointerup', endDrag);
     window.addEventListener('pointercancel', cancelDrag);
@@ -229,7 +252,8 @@
   function moveDrag(ev: PointerEvent) {
     if (!drag || ev.pointerId !== dragPointer) return;
     const r = canvas.getBoundingClientRect();
-    drag = { ...drag, x: (ev.clientX - r.left) / scale, y: (ev.clientY - r.top) / scale };
+    const over = blockAt(ev);
+    drag = { ...drag, x: (ev.clientX - r.left) / scale, y: (ev.clientY - r.top) / scale, over: over !== null && connectTargets.has(over) ? over : null };
     edgeScroll(ev, moveDrag);
   }
   function stopDrag() {
@@ -249,12 +273,12 @@
     if (ev.pointerId !== dragPointer) return;
     stopDrag();
     const d = drag;
+    const other = blockAt(ev);
+    // a drop anywhere but a target does nothing (asked before the drag ends, which clears the targets)
+    const hit = other !== null && connectTargets.has(other);
     drag = null;
-    const target = (document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null)?.closest<HTMLElement>('[data-block]');
-    const other = target ? Number(target.dataset.block) : null;
-    if (!d || other === null || other === d.id) return;
-    const [from, to] = d.dir === 1 ? [d.id, other] : [other, d.id];
-    onaction({ kind: 'connect', from, to }, { x: ev.clientX, y: ev.clientY });
+    if (!d || other === null || !hit) return;
+    onaction({ kind: 'connect', ...ends(d, other) }, { x: ev.clientX, y: ev.clientY });
   }
 
   // While a connection or a block is dragged near an edge of the scrolling area (zoomed in, say), the
@@ -463,15 +487,6 @@
   style:height="{height}px"
   style:zoom={scale}
 >
-  {#if chain.blocks.length === 0}
-    <div class="empty">
-      <p>This preset has no blocks.</p>
-      {#if canEdit}
-        <button class="primary" onclick={(e) => act({ kind: 'seed' }, e)}>Start with Input → Output</button>
-      {/if}
-    </div>
-  {/if}
-
   <svg {width} {height} class="wires">
     <defs>
       <marker id="feedback-arrow" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto">
@@ -516,6 +531,26 @@
       {/if}
     {/if}
   </svg>
+
+  {#if chain.blocks.length === 0}
+    <!-- an empty preset: one dashed tile where the first block goes (the grid's centre) -->
+    {#if canEdit}
+      <button
+        class="block slot"
+        title="Add the first block"
+        style:left="{cx({ x: 0, y: 0 }) - BW / 2}px"
+        style:top="{cy({ x: 0, y: 0 }) - BH / 2}px"
+        style:width="{BW}px"
+        style:height="{BH}px"
+        onclick={(e) => act({ kind: 'first' }, e)}
+      >
+        <span class="title">+</span>
+        <span class="sub">Add a block</span>
+      </button>
+    {:else}
+      <div class="empty"><p>This preset has no blocks.</p></div>
+    {/if}
+  {/if}
 
   {#each [...layout.nodes.values()] as n (n.id)}
     {@const b = blockById.get(n.id)}
@@ -622,6 +657,32 @@
         </button>
       {/each}
     </div>
+  {/if}
+
+  {#if drag}
+    <!-- the blocks the connection can go to, outlined like a swap target; the block itself takes the drop -->
+    {#each [...connectTargets] as [id, big] (id)}
+      {@const n = layout.nodes.get(id)}
+      {#if n}
+        <div
+          class="target swap connect"
+          class:on={drag.over === id}
+          class:big={!!big}
+          style:left="{cx(n) - BW / 2}px"
+          style:top="{cy(n) - BH / 2}px"
+          style:width="{BW}px"
+          style:height="{BH}px"
+        ></div>
+      {/if}
+    {/each}
+    {#if drag.over !== null}
+      {@const c = ends(drag, drag.over)}
+      {@const big = connectTargets.get(drag.over)}
+      <div class="drop-label" class:above={touch} class:big={!!big} style:zoom={1 / scale} style:left="{(drag.x + 18) * scale}px" style:top="{(drag.y + (touch ? -30 : 22)) * scale}px">
+        <div>Connect {nameOf(c.from)} → {nameOf(c.to)}</div>
+        {#if big}<div class="tip">{big.tip}. You'll be asked first.</div>{/if}
+      </div>
+    {/if}
   {/if}
 
   {#if move}
@@ -756,6 +817,31 @@
       0 0 0 2px var(--accent),
       0 0 0 6px color-mix(in srgb, var(--accent) 25%, transparent),
       0 6px 18px rgba(0, 0, 0, 0.45);
+  }
+  /* the empty preset's one tile: dashed like a drop target, a click adds the first block */
+  .block.slot {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: 0;
+    font: inherit;
+    cursor: pointer;
+    background: color-mix(in srgb, var(--accent) 5%, transparent);
+    border: 2px dashed color-mix(in srgb, var(--accent) 60%, transparent);
+    color: var(--accent);
+  }
+  .block.slot .title {
+    font-size: 26px;
+    line-height: 1;
+  }
+  .block.slot:hover,
+  .block.slot:focus-visible {
+    border-style: solid;
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    outline: none;
   }
   .block.ghost {
     /* opaque, so its own wires (drawn to its centre) don't show through the text */
@@ -1180,6 +1266,9 @@
     border-style: solid;
     border-color: var(--accent);
     background: color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+  .target.connect {
+    pointer-events: none;
   }
   .target.swap.on {
     background: color-mix(in srgb, var(--accent) 14%, transparent);

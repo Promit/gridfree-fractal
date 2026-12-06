@@ -156,6 +156,16 @@ export function seedChain(input: BlockInfo, output: BlockInfo, rows: number): Ch
   };
 }
 
+/** The cell an empty grid's first block goes in: the top left one of the grid's centre (r3c7 on a 6×14
+ *  grid), so the chain has room to grow every way. */
+export const centreCell = (rows: number, cols: number): GridPos => ({ row: Math.floor((rows - 1) / 2), col: Math.floor((cols - 1) / 2) });
+
+/** The first block of an empty preset, in the cell `at`. */
+export function firstBlock(chain: Chain, info: BlockInfo, at: GridPos): ChainEdit {
+  if (chain.blocks.length) throw new Error('The preset has blocks already');
+  return { chain: { blocks: [blockOf(info)], edges: [] }, hints: new Map([[info.effectId, { ...at }]]), label: `Add ${info.name}` };
+}
+
 /** Delete one connection. */
 export function removeEdge(chain: Chain, edge: Edge): ChainEdit {
   const name = (id: number) => chain.blocks.find((b) => b.id === id)?.name ?? `#${id}`;
