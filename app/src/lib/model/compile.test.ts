@@ -162,6 +162,31 @@ describe('compile keeps the preset’s shape', () => {
     expect(merged).toBeGreaterThan(0);
   });
 
+  it('puts an add on the wire out of a shunt tile in the last column of the tile (Shunts)', () => {
+    // fill the first of the upper pair of shunts, Amp 1 → Cab 1: that leaves one shunt there, level
+    // with the wire out of the lower pair, Amp 2 → Cab 2, so a + on that wire stands for that column
+    let grid = MOCK_PRESETS.find((m) => m.id === 'slots')!.grid();
+    const slotTo = (c: Chain, name: string) => findSlots(c).find((s) => s.to === info(name).effectId)!;
+    const upper = slotTo(chainOf(grid), 'Cab 1');
+    const filled = compile(grid, insertAtShunt(chainOf(grid), upper.froms, upper.to, info('Compressor 2'), upper.pos));
+    if (!filled.ok) throw new Error(filled.error);
+    grid = filled.grid;
+    const lower = slotTo(chainOf(grid), 'Cab 2');
+    expect([lower.pos.row, lower.pos.col, lower.count]).toEqual([2, 6, 2]);
+    const last = { row: lower.pos.row, col: lower.pos.col + lower.count - 1 };
+    const cellOf = (g: Grid, name: string) => g.cells.filter((c) => c.name === name).map((c) => [c.row, c.col]);
+    const ins = compile(grid, insertOnEdge(chainOf(grid), { from: lower.from, to: lower.to }, info('Chorus 1'), last));
+    expect(ins.ok && ins.moved).toEqual([]);
+    if (ins.ok) expect(cellOf(ins.grid, 'Chorus 1')).toEqual([[2, 7]]);
+    for (const dir of [-1, 1] as const) {
+      const br = compile(grid, branchFromEdge(chainOf(grid), { from: lower.from, to: lower.to }, info('Chorus 1'), dir, last));
+      if (br.ok) expect(cellOf(br.grid, 'Chorus 1')[0][1]).toBe(7);
+    }
+    // without an aim it still goes right after Amp 2, as the + on the wire into the tile does
+    const plain = compile(grid, insertOnEdge(chainOf(grid), { from: lower.from, to: lower.to }, info('Chorus 1')));
+    if (plain.ok) expect(cellOf(plain.grid, 'Chorus 1')).toEqual([[2, 6]]);
+  });
+
   it('connects several at once, and refuses ones already there or that loop back', () => {
     const grid = MOCK_PRESETS.find((m) => m.id === 'slots')!.grid();
     const c = chainOf(grid);

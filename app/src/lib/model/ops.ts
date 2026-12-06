@@ -24,25 +24,29 @@ function assertNew(chain: Chain, info: BlockInfo) {
 }
 
 /** a → X → b in place of a → b. */
-export function insertOnEdge(chain: Chain, edge: Edge, info: BlockInfo): ChainEdit {
+/** X on the a → b connection. `at`: the cell the add was aimed at, when that isn't the one right after a
+ *  (the + on the wire out of a shunt tile stands for the tile's last column). */
+export function insertOnEdge(chain: Chain, edge: Edge, info: BlockInfo, at?: GridPos): ChainEdit {
   assertNew(chain, info);
   const a = posOf(chain, edge.from);
   const b = posOf(chain, edge.to);
   const edges = chain.edges.filter((e) => !sameEdge(e, edge));
   edges.push({ from: edge.from, to: info.effectId }, { from: info.effectId, to: edge.to });
   const hints = new Map<number, Hint>();
-  if (a || b) hints.set(info.effectId, { row: (a ?? b)!.row, col: a ? a.col + 1 : b!.col });
+  if (at) hints.set(info.effectId, { ...at });
+  else if (a || b) hints.set(info.effectId, { row: (a ?? b)!.row, col: a ? a.col + 1 : b!.col });
   return { chain: { blocks: [...chain.blocks, blockOf(info)], edges }, hints, label: `Insert ${info.name}` };
 }
 
-/** A new parallel path a → X → b next to the existing a → b connection. */
-export function branchFromEdge(chain: Chain, edge: Edge, info: BlockInfo, dir: -1 | 1): ChainEdit {
+/** A new parallel path a → X → b next to the existing a → b connection, beside `at` if given (as for insertOnEdge). */
+export function branchFromEdge(chain: Chain, edge: Edge, info: BlockInfo, dir: -1 | 1, at?: GridPos): ChainEdit {
   assertNew(chain, info);
   const a = posOf(chain, edge.from);
   const b = posOf(chain, edge.to);
   const edges = [...chain.edges, { from: edge.from, to: info.effectId }, { from: info.effectId, to: edge.to }];
   const hints = new Map<number, Hint>();
-  if (a || b) hints.set(info.effectId, { row: (a ?? b)!.row + dir, col: a ? a.col + 1 : b!.col, dir });
+  if (at) hints.set(info.effectId, { row: at.row + dir, col: at.col, dir });
+  else if (a || b) hints.set(info.effectId, { row: (a ?? b)!.row + dir, col: a ? a.col + 1 : b!.col, dir });
   return { chain: { blocks: [...chain.blocks, blockOf(info)], edges: dedupe(edges) }, hints, label: `Branch ${dir < 0 ? 'up' : 'down'}: ${info.name}` };
 }
 

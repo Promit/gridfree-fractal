@@ -192,8 +192,8 @@
 
   /** The edit an add-a-block action makes, once the block is chosen. */
   function editFor(a: ChainAction, chain: Chain, b: BlockInfo): ChainEdit | null {
-    if (a.kind === 'insert') return insertOnEdge(chain, a.edge, b);
-    if (a.kind === 'branch') return branchFromEdge(chain, a.edge, b, a.dir);
+    if (a.kind === 'insert') return insertOnEdge(chain, a.edge, b, a.at);
+    if (a.kind === 'branch') return branchFromEdge(chain, a.edge, b, a.dir, a.at);
     if (a.kind === 'shunt') return a.dir === 0 ? insertAtShunt(chain, a.froms, a.to, b, a.at) : branchAtShunt(chain, a.froms, a.to, b, a.at, a.dir);
     if (a.kind === 'parallel') return parallelTo(chain, a.block, b, a.dir);
     if (a.kind === 'before') return insertBefore(chain, a.block, b);

@@ -3,8 +3,9 @@ import type { MoveTarget } from '../model/move';
 
 /** What the user asked for in the chain view. Actions that add a block go through the picker first. */
 export type ChainAction =
-  | { kind: 'insert'; edge: Edge }
-  | { kind: 'branch'; edge: Edge; dir: -1 | 1 }
+  /** `at`: the cell the add stands for, when not the one right after the connection's input (see insertOnEdge). */
+  | { kind: 'insert'; edge: Edge; at?: GridPos }
+  | { kind: 'branch'; edge: Edge; dir: -1 | 1; at?: GridPos }
   /** A block in a shunt's cell (dir 0) or the cell right above or below it, taking everything that
    *  runs through the shunt (`froms`) on to `to`. */
   | { kind: 'shunt'; froms: number[]; to: number; dir: 0 | -1 | 1; at: GridPos }

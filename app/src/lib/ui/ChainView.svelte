@@ -674,9 +674,12 @@
   {#if canEdit && hoverEdge !== null && layout.edges[hoverEdge] && !drag && !move}
     {@const e = layout.edges[hoverEdge]}
     {@const edge = realEdge(e, gaps)}
-    {@const up: ChainAction = { kind: 'branch', edge, dir: -1 }}
-    {@const ins: ChainAction = { kind: 'insert', edge }}
-    {@const down: ChainAction = { kind: 'branch', edge, dir: 1 }}
+    <!-- the wire out of a shunt tile sits level with the tile's last column, so its adds aim there -->
+    {@const out = gaps.get(e.from)}
+    {@const aim = out && Number.isInteger(out.pos.row) ? { row: out.pos.row, col: out.pos.col + out.count - 1 } : undefined}
+    {@const up: ChainAction = { kind: 'branch', edge, dir: -1, at: aim }}
+    {@const ins: ChainAction = { kind: 'insert', edge, at: aim }}
+    {@const down: ChainAction = { kind: 'branch', edge, dir: 1, at: aim }}
     {@const fUp = canAdd(up)}
     {@const fIns = canAdd(ins)}
     {@const fDown = canAdd(down)}
