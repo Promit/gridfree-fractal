@@ -243,7 +243,7 @@ type Opening = { at: number; by: 1 | -1 };
 
 /**
  * A new block added beside something (a hint with a `dir`) goes on that side: its hint moves outward
- * past the blocks already in its column to the first free cell that way. When that side is full up to
+ * past the blocks and shunts already in its column to the first free cell that way. When that side is full up to
  * the edge, it asks for a new row right beside the block it was added to (`open`), which `slideRows`
  * makes by sliding that block's row (and the rows past it, up to a free one) away from that side.
  */
@@ -251,7 +251,12 @@ function sideHints(chain: Chain, opts: CompileOptions): { hints?: Map<number, Hi
   const open = new Map<number, Opening>();
   if (!opts.hints) return { hints: opts.hints, open };
   const placed = new Set(chain.blocks.filter((b) => b.pos).map((b) => b.id));
-  const taken = new Set(chain.blocks.filter((b) => b.pos).map((b) => key(b.pos!.row, b.pos!.col)));
+  // a shunt beside it is taken too: it carries another line's signal, which would have to detour
+  // around the new block (across this block's line) to get past
+  const taken = new Set([
+    ...chain.blocks.filter((b) => b.pos).map((b) => key(b.pos!.row, b.pos!.col)),
+    ...(opts.prev?.cells ?? []).filter((c) => c.isShunt).map((c) => key(c.row, c.col))
+  ]);
   const onGrid = (r: number) => r >= 0 && r < opts.rows;
   const hints = new Map(
     [...opts.hints].map(([id, h]) => {
@@ -299,7 +304,9 @@ function slideRows(chain: Chain, opts: CompileOptions, open: Map<number, Opening
   const move = <T extends GridPos>(p: T, asks: boolean): T => (asks || offGrid(p.row) ? { ...p, row: at } : slides(p.row) ? { ...p, row: p.row + by } : p);
   const blocks = chain.blocks.map((b) => (b.pos ? { ...b, pos: move(b.pos, false) } : b));
   const hints = new Map([...(opts.hints ?? [])].map(([id, h]) => [id, move(h, !placed.has(id) && open.has(id))]));
-  const res = compileGrid({ blocks, edges: chain.edges }, { ...opts, hints });
+  // the shunts on those rows slide with them (they keep their ids, and the cell opened stays empty)
+  const prev = opts.prev && { ...opts.prev, cells: opts.prev.cells.map((c) => (slides(c.row) ? { ...c, row: c.row + by } : c)) };
+  const res = compileGrid({ blocks, edges: chain.edges }, { ...opts, hints, prev });
   if (!res.ok) return res;
   const now = new Map(res.grid.cells.filter((c) => !c.isShunt).map((c) => [c.effectId, c]));
   const onGrid = (p: GridPos) => p.row >= 0 && p.row < rows;

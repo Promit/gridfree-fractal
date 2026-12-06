@@ -136,12 +136,13 @@ describe('compile keeps the preset’s shape', () => {
       const c = chainOf(g);
       const used = new Set(c.blocks.map((b) => b.id));
       const x = catalog.find((b) => !used.has(b.effectId) && b.family !== 'input' && b.family !== 'output')!;
-      const taken = new Set(c.blocks.map((b) => `${b.pos!.row},${b.pos!.col}`));
+      // a cell with a block or another shunt in it is taken: a branch there goes further out (see below)
+      const taken = new Set(g.cells.map((k) => `${k.row},${k.col}`));
       for (const s of findSlots(c)) {
         if (!Number.isInteger(s.pos.row)) continue;
         for (const dir of [0, -1, 1] as const) {
           const at = { row: s.pos.row + dir, col: s.pos.col };
-          if (at.row < 0 || at.row >= g.rows || taken.has(`${at.row},${at.col}`)) continue;
+          if (at.row < 0 || at.row >= g.rows || (dir !== 0 && taken.has(`${at.row},${at.col}`))) continue;
           const edit = dir === 0 ? insertAtShunt(c, s.froms, s.to, x, at) : branchAtShunt(c, s.froms, s.to, x, at, dir);
           const res = compile(g, edit);
           if (!res.ok) continue; // a branch may not route; the button is hidden then
@@ -254,6 +255,23 @@ describe('compile: room beside the top and bottom rows', () => {
     expect(row(info('Cab 2').effectId)).toBe(1);
     for (const b of chain.blocks) expect(row(b.id), b.name).toBe(b.pos!.row === 0 ? 0 : 2);
     expect(res.moved.sort()).toEqual(chain.blocks.filter((b) => b.pos!.row === 1).map((b) => b.id).sort());
+  });
+
+  it('treats a shunt beside the block as taken (Killing (D): above the Cab)', () => {
+    // above the Cab is the Input line's shunt, and above that the edge. The new block doesn't take the
+    // shunt's cell (that would send the Input line's signal on a detour below the Cab): the Return line
+    // slides down a row instead, the new block goes between the lines, and the shunt stays where it is
+    const grid = MOCK_PRESETS.find((m) => m.id === 'killing')!.grid();
+    const chain = chainOf(grid);
+    const cab = chain.blocks.find((b) => b.name.startsWith('Cab'))!;
+    const shunt = grid.cells.find((c) => c.isShunt)!;
+    expect([shunt.row, shunt.col]).toEqual([cab.pos!.row - 1, cab.pos!.col]);
+    const res = expectShapeKept(grid, parallelTo(chain, cab.id, info('Cab 2'), -1));
+    expect(res.ok && res.strategy).toBe('slide');
+    if (!res.ok) return;
+    expect(at(res.grid, 'Cab 2')).toEqual([cab.pos!.row, cab.pos!.col]);
+    expect(res.grid.cells.filter((c) => c.isShunt).map((c) => [c.effectId, c.row, c.col])).toEqual([[shunt.effectId, shunt.row, shunt.col]]);
+    expect(res.moved.sort()).toEqual(chain.blocks.filter((b) => b.pos!.row === cab.pos!.row).map((b) => b.id).sort());
   });
 
   it('refuses when every row has a block on it', () => {
