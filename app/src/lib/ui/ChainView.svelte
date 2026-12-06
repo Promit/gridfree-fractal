@@ -535,7 +535,7 @@
     {:else if b && n.id === ghost}
       <div class="block ghost" class:big={!!ghostBig} title={ghostBig?.tip} style:left="{cx(n) - BW / 2}px" style:top="{cy(n) - BH / 2}px" style:width="{BW}px" style:height="{BH}px">
         <div class="title">New block</div>
-        <div class="sub">{ghostBig ? `goes here, ${ghostBig.short}` : 'goes here'}</div>
+        <div class="sub">{ghostBig ? ghostBig.short : 'goes here'}</div>
       </div>
     {:else if b}
       {@const loose = !hasIn(n.id) && !hasOut(n.id)}
@@ -863,7 +863,8 @@
     position: absolute;
   }
   .block.ghost {
-    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    /* opaque, so its own wires (drawn to its centre) don't show through the text */
+    background: color-mix(in srgb, var(--accent) 8%, var(--bg));
     border: 2px dashed var(--accent);
     color: var(--accent);
     animation: ghost-in 0.2s ease;
@@ -890,8 +891,12 @@
     color: var(--muted);
   }
   .ghost .sub {
+    display: block;
     color: inherit;
     opacity: 0.8;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .inst {
     background: color-mix(in srgb, var(--fam) 30%, transparent);
