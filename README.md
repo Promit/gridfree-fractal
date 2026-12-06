@@ -96,3 +96,8 @@ The editor draws that link as a dotted purple wire with an arrow. It shows the s
 [DEVELOPING.md](DEVELOPING.md) covers setup, running against a unit through ForgeFX, the hosted demo, tests,
 how the chain is turned into grid writes, what the hardware was seen to do, and the vendored code.
 [AGENTS.md](AGENTS.md) is the guide for coding agents working in this repo.
+
+## License
+
+GridFree-Fractal is released under the [MIT License](LICENSE). The submodules in `vendor/` keep their own
+licenses: [ForgeFX](https://github.com/sKuhLight/ForgeFX) is MIT, and forgefx-midi is Apache 2.0.
