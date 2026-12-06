@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { pairOutput, pairPorts } from './webmidi';
+import { pairOutput, pairPorts, unitName } from './webmidi';
+
+describe('unitName', () => {
+  it('keeps the unit and drops the words that say it is a MIDI input', () => {
+    expect(unitName('FM9 MIDI In')).toBe('FM9');
+    expect(unitName('Axe-Fx III MIDI Input')).toBe('Axe-Fx III');
+    expect(unitName('FM3 USB MIDI 1 28:0')).toBe('FM3 1');
+    expect(unitName('2- FM9 MIDI In')).toBe('2- FM9');
+  });
+  it('keeps a name made only of those words', () => {
+    expect(unitName('MIDI In')).toBe('MIDI In');
+  });
+});
 
 describe('pairOutput', () => {
   it('swaps In for Out', () => {

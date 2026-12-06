@@ -27,7 +27,7 @@ unit, through the ForgeFX server or over USB in the browser. It checks out the s
 recursive, then installs and builds both. Stop a running ForgeFX server first, since its `node_modules` are
 reinstalled.
 
-The source menu picks **Through ForgeFX**, **Over USB in this browser**, or an offline preset on the mock device
+The source menu picks **Through ForgeFX**, a unit over USB in this browser, or an offline preset on the mock device
 (`app/src/lib/presets.ts`): decoded dumps from an FM9, an FM3 and an Axe-Fx III, synthetic layouts (twin amps,
 shunts), a snapshot of a probe preset, and an empty grid. The mock follows the device rules listed under
 "What the FM9 itself showed", so edits behave the same offline.
@@ -49,13 +49,18 @@ server runs) and talks to the unit over Web MIDI. The runtime comes from the sub
 (`vendor/ForgeFX/server/dist/runtime`, built by `npm run setup --prefix app`, or by
 `npm run setup --prefix app -- --browser-only` without the server's native MIDI modules). `app/vite.config.ts`
 points the import there, or builds without Browser Direct when it's missing. It loads only on connect (about
-1.25 MB gzipped). The code is in `app/src/lib/device/direct.ts` (the runtime assembly) and `webmidi.ts`
-(ForgeFX's Transport over Web MIDI, sharing ForgeFX's request queue).
+1.25 MB gzipped). The code is in `app/src/lib/device/direct.ts` (MIDI access, the units on the ports, and the
+runtime assembly) and `webmidi.ts` (ForgeFX's Transport over Web MIDI, sharing ForgeFX's request queue).
+
+The source menu lists each Fractal-looking pair of MIDI ports as its own unit, and keeps the list current from
+MIDI's `statechange` events. On page load the editor looks only if the Permissions API says MIDI with SysEx is
+granted already, so the page never opens on a permission prompt; otherwise **Find units over USB…** and the
+**↻** button ask for access.
 
 ### Hosted demo (GitHub Pages)
 
 `npm run build:pages --prefix app` builds the demo into `app/dist`. It opens on the first offline preset, and
-edits go to the in-browser mock device. **Connect over USB** reaches a real unit through Browser Direct, since
+edits go to the in-browser mock device. A unit over USB is reached through Browser Direct, since
 GitHub Pages is HTTPS, as Web MIDI requires. Asset paths are relative, so the folder works from any subpath, such
 as `https://<user>.github.io/<repo>/`. `npm run dev:pages --prefix app` runs the same mode on :5181.
 `app/.env.pages` lists the presets the demo offers, in menu order. A dump-backed preset left off that list is not

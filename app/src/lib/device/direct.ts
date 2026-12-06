@@ -6,29 +6,56 @@
 import { sha256 } from 'js-sha256';
 import type { Conn, RegistryDeps } from 'forgefx-server/runtime';
 import { ForgeFxDevice, type ForgeFxLink } from './device';
-import { pairPorts, WebMidiTransport } from './webmidi';
+import { pairPorts, unitName, WebMidiTransport } from './webmidi';
 
 /** This build carries ForgeFX's browser runtime, and this browser has Web MIDI. */
 export const directSupported = __WITH_DIRECT__ && typeof navigator !== 'undefined' && 'requestMIDIAccess' in navigator;
 
-/** Find the unit's USB MIDI ports and open ForgeFX in the page over them. */
-export async function connectDirect(): Promise<ForgeFxDevice> {
+/** A Fractal unit seen over USB: its input port's id, and what the source menu calls it. */
+export interface UsbUnit {
+  id: string;
+  name: string;
+}
+
+// One MIDIAccess for the page: asking again would only hand back the same ports.
+let access: MIDIAccess | null = null;
+
+/**
+ * The page's MIDI access. With `ask`, the browser asks for MIDI with SysEx if it hasn't been allowed yet.
+ * Without it, access comes only when this site has been allowed already, so a page load never puts up a
+ * permission prompt: null means the user has to ask (or the browser can't say).
+ */
+export async function midiAccess(ask: boolean): Promise<MIDIAccess | null> {
   if (!directSupported) throw new Error('This browser has no Web MIDI. Use Chrome, Edge or Firefox.');
-  let access: MIDIAccess;
+  if (access) return access;
+  if (!ask) {
+    try {
+      const p = await navigator.permissions.query({ name: 'midi', sysex: true } as unknown as PermissionDescriptor);
+      if (p.state !== 'granted') return null;
+    } catch {
+      return null; // a browser that can't be asked about MIDI: wait for the user
+    }
+  }
   try {
     access = await navigator.requestMIDIAccess({ sysex: true });
   } catch {
     throw new Error('MIDI access was refused. The editor needs MIDI with SysEx to reach the unit: allow it for this site and try again.');
   }
-  const pairs = pairPorts(access);
-  const pair = pairs.find((p) => p.fractal);
-  if (!pair) {
-    throw new Error(
-      pairs.length
-        ? `No Fractal unit among the MIDI ports (${pairs.map((p) => p.label).join(', ')}). Connect it over USB and switch it on.`
-        : 'No MIDI ports found. Connect the unit over USB, switch it on, and try again.'
-    );
-  }
+  return access;
+}
+
+/** The Fractal units on the MIDI ports now. */
+export function listUnits(a: MIDIAccess): UsbUnit[] {
+  return pairPorts(a)
+    .filter((p) => p.fractal)
+    .map((p) => ({ id: p.input.id, name: unitName(p.label) }));
+}
+
+/** Open ForgeFX in the page over the USB MIDI ports of unit `id` (from listUnits). */
+export async function connectDirect(id: string): Promise<ForgeFxDevice> {
+  const a = await midiAccess(true);
+  const pair = a && pairPorts(a).find((p) => p.input.id === id);
+  if (!pair) throw new Error('That unit is no longer connected. Plug it in, switch it on, and rescan.');
 
   const rt = await import('forgefx-server/runtime');
   const transport = new WebMidiTransport(rt, pair);

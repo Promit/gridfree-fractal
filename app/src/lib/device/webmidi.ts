@@ -36,6 +36,17 @@ export function pairOutput(inputName: string, outputs: string[]): string | null 
   return outputs.length === 1 ? outputs[0] : null;
 }
 
+/** What to call a unit in the source menu, from its input port's name: "FM9 MIDI In" → "FM9". The words
+ *  that only say it's a MIDI input go, so does Linux's sequencer id; a name made only of those stays whole. */
+export function unitName(inputName: string): string {
+  const name = inputName
+    .replace(/\b(midi|usb|in|input|rx)\b/gi, '')
+    .replace(/\s+\d+:\d+$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return name || inputName;
+}
+
 /** Every input with an output to go with it, Fractal-looking ones first. */
 export function pairPorts(access: MIDIAccess): PortPair[] {
   const outs = [...access.outputs.values()];

@@ -2,7 +2,7 @@
   import { onMount, tick } from 'svelte';
   import { Editor } from './lib/editor.svelte';
   import { ForgeFxDevice, MockDevice } from './lib/device/device';
-  import { connectDirect, directSupported } from './lib/device/direct';
+  import { connectDirect, directSupported, listUnits, midiAccess, type UsbUnit } from './lib/device/direct';
   import { MOCK_PRESETS } from './lib/presets';
   import type { BlockInfo, Chain } from './lib/model/types';
   import { blockName, gridToChain } from './lib/model/chain';
@@ -22,8 +22,10 @@
 
   /** The hosted demo: offline presets only, opening on the first. */
   const OFFLINE = import.meta.env.VITE_OFFLINE === '1';
-  /** The source id for Browser Direct (the unit over Web MIDI, ForgeFX running in the page). */
-  const USB = 'usb';
+  /** The source id of a unit over USB (Browser Direct: Web MIDI, with ForgeFX running in the page). */
+  const usbSource = (u: UsbUnit) => `usb:${u.id}`;
+  /** The source entry that asks the browser for MIDI access and looks for units. */
+  const FIND = 'usb-find';
   const editor = new Editor();
   let source = $state(OFFLINE ? MOCK_PRESETS[0].id : 'live');
   let highlight = $state<number | null>(null);
@@ -134,18 +136,47 @@
   /** A pending confirmation: what will happen, and what to do on yes. */
   let confirmBox = $state<{ title: string; detail: string; yes: string; run: () => void } | null>(null);
 
+  /** The Fractal units on this browser's USB MIDI ports, or null until MIDI access has been allowed. */
+  let units = $state<UsbUnit[] | null>(null);
+  let scanning = $state(false);
+
+  /** Look for units over USB. On page load (`ask` false) only where MIDI was allowed already, so the page
+   *  never opens on a permission prompt; a click may let the browser ask. */
+  async function scan(ask: boolean) {
+    if (!directSupported) return;
+    scanning = true;
+    try {
+      const a = await midiAccess(ask);
+      if (!a) return;
+      units = listUnits(a);
+      // a unit plugged in, unplugged or switched off while the page is open
+      a.onstatechange = () => (units = listUnits(a));
+    } catch (e) {
+      editor.error = (e as Error).message;
+    } finally {
+      scanning = false;
+    }
+  }
+
   let connecting = $state(false);
   async function choose(id: string) {
     const was = source;
     source = id;
+    if (id === FIND) {
+      // not a source: the menu goes back to what is open, and one unit found is opened straight away
+      await scan(true);
+      source = was;
+      if (units?.length === 1) await choose(usbSource(units[0]));
+      return;
+    }
     picker = null;
     level = 0;
-    if (id === USB) {
-      // Browser Direct: the browser asks for MIDI access first, then ForgeFX opens in the page
+    if (id.startsWith('usb:')) {
+      // Browser Direct: ForgeFX opens in the page over that unit's ports
       connecting = true;
       editor.error = null;
       try {
-        await editor.open(await connectDirect());
+        await editor.open(await connectDirect(id.slice(4)));
       } catch (e) {
         editor.error = (e as Error).message;
         source = was; // still showing what was open before
@@ -159,6 +190,7 @@
     }
   }
   onMount(() => {
+    void scan(false);
     void choose(source);
   });
 
@@ -428,7 +460,13 @@
     <select value={source} onchange={(e) => choose(e.currentTarget.value)}>
       {#if directSupported}
         <optgroup label="Live device">
-          <option value={USB}>{OFFLINE ? 'Connect over USB (this browser)' : 'Over USB in this browser (no ForgeFX server)'}</option>
+          {#each units ?? [] as u (u.id)}<option value={usbSource(u)}>{u.name} over USB</option>{/each}
+          {#if source.startsWith('usb:') && !units?.some((u) => usbSource(u) === source)}
+            <!-- the unit open now, gone from the ports (unplugged): still what the editor shows -->
+            <option value={source}>{editor.device?.label ?? 'Unit'} (disconnected)</option>
+          {/if}
+          {#if units === null}<option value={FIND}>Find units over USB…</option>
+          {:else if !units.length}<option disabled>No unit found over USB: connect one, then rescan</option>{/if}
           {#if !OFFLINE}<option value="live">Through ForgeFX</option>{/if}
         </optgroup>
       {:else if !OFFLINE}
@@ -444,6 +482,9 @@
         </optgroup>
       {/if}
     </select>
+    {#if directSupported}
+      <button class="rescan" onclick={() => scan(true)} disabled={scanning || connecting} title="Look again for units over USB" aria-label="Rescan for units over USB">↻</button>
+    {/if}
     <div class="preset">
       {#if editor.preset}
         {#if editor.preset.number !== null}<span class="pnum">{editor.preset.number}</span>{/if}
