@@ -43,11 +43,16 @@ The **Preset** menu has **Clear** and **Revert**. Both ask first, and both need 
 The **Block** menu's Cut, Copy and Paste aren't available yet. While a batch of writes runs, the app takes no input
 and shows its progress: a click mid-batch could otherwise start another edit on a grid that is about to change.
 
-An add or a drop that only fits by moving other blocks out of the way shows in **yellow**: its button, or its
-drop target while dragging. Its tip says what moves and how many writes it takes. That happens when a block goes
-beside one whose column is full on that side, so that block's line (and any between it and a free row) slides
-over a row to open one right beside it, or when blocks have to squeeze into spare columns.
-Yellow edits ask before they write anything.
+Hovering a block shows a dashed bar on each side, drawn like a drop target, and a click on one adds a block
+there. The bars before and after take over all of the block's connections on that side, however many: after a
+block that feeds two others, the new block feeds both. The + on a connection inserts on that one connection only.
+Above and below add a block in parallel. A side that can't take a block shows no bar.
+
+An add that moves two or more blocks, or a drop that moves any block but the one dropped, shows in **yellow**:
+its bar or button, or its drop target while dragging. Its tip says what moves, which way, and how many writes it
+takes. Blocks move when the rest of a line is pushed along to make room, when blocks squeeze into spare columns,
+or when a block goes beside one whose column is full on that side, so that block's line (and any between it and
+a free row) slides over a row to open one right beside it. Yellow edits ask before they write anything.
 
 A **Feedback Send** and the **Feedback Return** with the same number are joined inside the device, with no cable on the
 grid. It's the one way a signal can travel back to the left. When a preset has both, the view joins them with a
@@ -63,8 +68,8 @@ browser. A portrait screen opens top to bottom the first time.
 
 With a finger there is no hover, so taps do what hovering does with a mouse:
 
-- **Tap a block** to select it. A toolbar under it changes, removes or adds a block before, after or beside it,
-  and its connection dots appear. Drag a dot to another block to connect them.
+- **Tap a block** to select it. Its dashed bars appear on each side to add a block there, a toolbar under it
+  changes or removes it, and its connection dots appear. Drag a dot to another block to connect them.
 - **Drag a selected block** to move it. Dragging an unselected block scrolls the view instead, as does a second
   finger, which cancels a drag in progress.
 - **Tap a connection** for insert, branch and disconnect.

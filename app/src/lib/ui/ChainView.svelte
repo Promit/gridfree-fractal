@@ -4,7 +4,7 @@
   import type { ChainAction } from './actions';
   import { familyColor } from './families';
   import type { MovePlan, MoveTarget } from '../model/move';
-  import type { BigMove } from './bigMove';
+  import { listNames, type BigMove } from './bigMove';
   import { feedbackLinks } from '../model/feedback';
 
   interface Props {
@@ -170,6 +170,27 @@
   const isGhostEdge = (e: Edge) => ghost !== null && (e.from === ghost || e.to === ghost);
   const edgeLit = (e: Edge, i: number) => hoverEdge === i || (highlight !== null && (e.from === highlight || e.to === highlight));
 
+  // The adds around a block: a dashed bar on each side, shown on hover (or on the selected block, for a
+  // finger). Before and after take over all of the block's inputs or outputs, however many; above and
+  // below add one in parallel. A side that can't take a block has no bar.
+  type SideAdd = { key: 'before' | 'after' | 'above' | 'below'; action: ChainAction; tip: string; big: BigMove | null };
+  const besideWords = (dir: -1 | 1) => (vertical ? (dir < 0 ? 'to the left of' : 'to the right of') : dir < 0 ? 'above' : 'below');
+  function sideAdds(id: number): SideAdd[] {
+    const name = nameOf(id);
+    const ins = chain.edges.filter((e) => e.to === id).map((e) => nameOf(e.from));
+    const outs = chain.edges.filter((e) => e.from === id).map((e) => nameOf(e.to));
+    const sides: Omit<SideAdd, 'big'>[] = [
+      { key: 'before', action: { kind: 'before', block: id }, tip: `Insert before ${name}` + (ins.length ? `, fed by ${listNames(ins)}` : '') },
+      { key: 'after', action: { kind: 'after', block: id }, tip: `Insert after ${name}` + (outs.length ? `, feeding ${listNames(outs)}` : '') },
+      { key: 'above', action: { kind: 'parallel', block: id, dir: -1 }, tip: `Add a block ${besideWords(-1)} ${name}, in parallel with it` },
+      { key: 'below', action: { kind: 'parallel', block: id, dir: 1 }, tip: `Add a block ${besideWords(1)} ${name}, in parallel with it` }
+    ];
+    return sides.flatMap((s) => {
+      const f = canAdd(s.action);
+      return f ? [{ ...s, big: f.big, tip: f.big ? `${s.tip}. ${f.big.tip}` : s.tip }] : [];
+    });
+  }
+
   function act(a: ChainAction, ev: MouseEvent) {
     ev.stopPropagation();
     hoverEdge = null;
@@ -272,7 +293,7 @@
   // A press that ends without moving is a click: it selects the block. Only an unlocked preset drags.
   // A finger drags only the selected block (tap it first): anywhere else a finger's drag scrolls the view.
   function pressBlock(id: number, ev: PointerEvent) {
-    if (ev.button !== 0 || (ev.target as HTMLElement).closest('.b, .port, .touchbar')) return;
+    if (ev.button !== 0 || (ev.target as HTMLElement).closest('.b, .port, .side-add, .touchbar')) return;
     const canMove = ev.pointerType === 'mouse' || selected === id;
     press = { id, pointer: ev.pointerId, x: ev.clientX, y: ev.clientY, at: toCanvas(ev), canMove };
     window.addEventListener('pointermove', pressMove);
@@ -370,7 +391,6 @@
   // A finger's tools: labelled, full-size buttons in a bar under the selected block,
   // above it when there's no room below. The bar keeps its size whatever the zoom.
   type Tool = { label: string; action: ChainAction; danger?: boolean; big?: BigMove | null };
-  const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
   const touchTools = $derived.by(() => {
     if (!touch || !canEdit || drag || move) return null;
     const place = (top: number, bottom: number, mid: number, label: string, items: Tool[]) => {
@@ -384,19 +404,8 @@
       const n = layout.nodes.get(selected);
       if (!n) return null;
       const id = selected;
-      const before: ChainAction = { kind: 'before', block: id };
-      const after: ChainAction = { kind: 'after', block: id };
-      const above: ChainAction = { kind: 'parallel', block: id, dir: -1 };
-      const below: ChainAction = { kind: 'parallel', block: id, dir: 1 };
+      // adds are the dashed bars around the block
       const items: Tool[] = [{ label: '⇄ Change', action: { kind: 'replace', block: id } }];
-      const add = (label: string, action: ChainAction) => {
-        const f = canAdd(action);
-        if (f) items.push({ label, action, big: f.big });
-      };
-      if (!hasIn(id)) add('+ Before', before);
-      if (!hasOut(id)) add('+ After', after);
-      add(`+ ${cap(sideWord(-1))}`, above);
-      add(`+ ${cap(sideWord(1))}`, below);
       items.push({ label: '× Remove', action: { kind: 'remove', block: id }, danger: true });
       return place(cy(n) - BH / 2, cy(n) + BH / 2, cx(n), `${nameOf(id)}: tools`, items);
     }
@@ -506,7 +515,7 @@
         onpointerdown={(ev) => pressBlock(n.id, ev)}
         ondblclick={(ev) => {
           // the same as its ⇄ button: change it to another block
-          if (!canEdit || drag || move || (ev.target as HTMLElement).closest('.b, .port')) return;
+          if (!canEdit || drag || move || (ev.target as HTMLElement).closest('.b, .port, .side-add')) return;
           act({ kind: 'replace', block: n.id }, ev);
         }}
       >
@@ -516,27 +525,13 @@
           {#if b.pos}<span class="pos">r{b.pos.row + 1}c{b.pos.col + 1}</span>{/if}
           {#if loose}<span class="tag">not connected</span>{/if}
         </div>
+        {#if hovered || tapped}
+          <!-- before the ports, so a port's dot and grab area sit over the middle of its side's bar -->
+          {#each sideAdds(n.id) as s (s.key)}
+            <button class="side-add {s.key}" class:big={!!s.big} aria-label={s.tip} title={s.tip} onclick={(ev) => act(s.action, ev)}></button>
+          {/each}
+        {/if}
         {#if hovered}
-          {@const above: ChainAction = { kind: 'parallel', block: n.id, dir: -1 }}
-          {@const below: ChainAction = { kind: 'parallel', block: n.id, dir: 1 }}
-          {@const before: ChainAction = { kind: 'before', block: n.id }}
-          {@const after: ChainAction = { kind: 'after', block: n.id }}
-          {@const fAbove = canAdd(above)}
-          {@const fBelow = canAdd(below)}
-          {@const fBefore = hasIn(n.id) ? null : canAdd(before)}
-          {@const fAfter = hasOut(n.id) ? null : canAdd(after)}
-          {#if fAbove}
-            <button class="b add above" class:big={fAbove.big} title={fAbove.big?.tip ?? `Add a block in parallel, ${sideWord(-1)}`} onclick={(ev) => act(above, ev)}>+</button>
-          {/if}
-          {#if fBelow}
-            <button class="b add below" class:big={fBelow.big} title={fBelow.big?.tip ?? `Add a block in parallel, ${sideWord(1)}`} onclick={(ev) => act(below, ev)}>+</button>
-          {/if}
-          {#if fBefore}
-            <button class="b add before" class:big={fBefore.big} title={fBefore.big?.tip ?? 'Insert a block before'} onclick={(ev) => act(before, ev)}>+</button>
-          {/if}
-          {#if fAfter}
-            <button class="b add after" class:big={fAfter.big} title={fAfter.big?.tip ?? 'Insert a block after'} onclick={(ev) => act(after, ev)}>+</button>
-          {/if}
           <button class="b change" title="Change to another block, in the same cell with the same connections" onclick={(ev) => act({ kind: 'replace', block: n.id }, ev)}>⇄</button>
           <button class="b remove" title="Remove block" onclick={(ev) => act({ kind: 'remove', block: n.id }, ev)}>×</button>
         {/if}
@@ -809,41 +804,74 @@
     position: absolute;
     z-index: 1; /* above the ports' grab areas */
   }
-  .add.above {
-    left: calc(50% - 12px);
-    top: 3px;
+  /* the adds: a dashed bar in the gap on each side of the tile, drawn like a drop target. Before and
+     after lie along the flow, above and below across the lanes. */
+  .side-add {
+    position: absolute;
+    padding: 0;
+    box-sizing: border-box;
+    border: 2px dashed color-mix(in srgb, var(--accent) 70%, transparent);
+    background: color-mix(in srgb, var(--accent) 7%, transparent);
+    border-radius: 6px;
+    cursor: pointer;
+    --far: -17px; /* from the tile's edge to the bar's outer edge */
+    --thick: 12px;
   }
-  .add.below {
-    left: calc(50% - 12px);
-    bottom: 4px;
+  .side-add::before {
+    /* a margin of hit area around the thin bar */
+    content: '';
+    position: absolute;
+    inset: -6px;
   }
-  .add.before {
-    left: 5px;
-    bottom: 4px;
+  .side-add:hover,
+  .side-add:focus-visible {
+    border-style: solid;
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 30%, transparent);
+    outline: none;
   }
-  .add.after {
-    right: 5px;
-    bottom: 4px;
+  .side-add.before,
+  .side-add.after,
+  .vertical .side-add.above,
+  .vertical .side-add.below {
+    top: 0;
+    bottom: 0;
+    width: var(--thick);
+    height: auto;
   }
-  /* turned: parallel lanes lie left and right, the flow runs down */
-  .vertical .add.above {
-    left: 4px;
-    top: calc(50% - 12px);
+  .side-add.above,
+  .side-add.below,
+  .vertical .side-add.before,
+  .vertical .side-add.after {
+    left: 0;
+    right: 0;
+    height: var(--thick);
+    width: auto;
   }
-  .vertical .add.below {
-    left: auto;
-    right: 4px;
-    top: calc(50% - 12px);
-    bottom: auto;
-  }
-  .vertical .add.before {
-    left: 5px;
-    top: 4px;
-    bottom: auto;
-  }
-  .vertical .add.after {
-    left: 5px;
+  .side-add.before,
+  .vertical .side-add.above {
+    left: var(--far);
     right: auto;
+  }
+  .side-add.after,
+  .vertical .side-add.below {
+    right: var(--far);
+    left: auto;
+  }
+  .side-add.above,
+  .vertical .side-add.before {
+    top: var(--far);
+    bottom: auto;
+  }
+  .side-add.below,
+  .vertical .side-add.after {
+    bottom: var(--far);
+    top: auto;
+  }
+  /* a finger: thicker, with more to hit */
+  .touch .side-add {
+    --far: -21px;
+    --thick: 16px;
   }
   .remove {
     right: 5px;

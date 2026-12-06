@@ -329,6 +329,8 @@
 
   /** Where a parallel lane lies on screen: above or below, or turned, left or right. */
   const side = (dir: number) => (vertical ? (dir < 0 ? 'left of' : 'right of') : dir < 0 ? 'above' : 'below');
+  /** ", feeding Amp 1 and Amp 2": what an insert before or after a block takes over, when it is more than one. */
+  const andAll = (names: string[] | undefined, verb: string) => (names && names.length > 1 ? `, ${verb} ${listNames(names)}` : '');
   const pickerTitle = (a: ChainAction) => {
     switch (a.kind) {
       case 'insert':
@@ -338,9 +340,9 @@
       case 'parallel':
         return `Add ${side(a.dir)} ${nameOf(a.block)}, in parallel`;
       case 'before':
-        return `Insert before ${nameOf(a.block)}`;
+        return `Insert before ${nameOf(a.block)}` + andAll(editor.chain?.edges.filter((e) => e.to === a.block).map((e) => nameOf(e.from)), 'fed by');
       case 'after':
-        return `Insert after ${nameOf(a.block)}`;
+        return `Insert after ${nameOf(a.block)}` + andAll(editor.chain?.edges.filter((e) => e.from === a.block).map((e) => nameOf(e.to)), 'feeding');
       case 'replace':
         return `Change ${nameOf(a.block)} to…`;
       default:
@@ -555,10 +557,10 @@
 
   <footer>
     {#if touch}
-      Tap a block for its tools, then drag it to move it (dashed targets show where it can go) or drag a dot on its edge onto
-      another block to connect them. Tap a connection to <b>+</b> insert, branch or <b>×</b> disconnect. Pinch to zoom.
+      Tap a block for its tools: a dashed bar on each side adds a block there. Then drag it to move it (dashed targets
+      show where it can go) or drag a dot on its edge onto another block to connect them. Tap a connection to <b>+</b> insert, branch or <b>×</b> disconnect. Pinch to zoom.
     {:else}
-    Hover a connection: <b>+</b> insert · <b>{vertical ? '← →' : '↑ ↓'}</b> branch · <b>×</b> disconnect. Hover a block: <b>+</b> on a side adds a block there · <b>⇄</b> or <b>double-click</b> changes it to another block · <b>×</b> removes it · drag a dot on its {vertical ? 'top or bottom' : 'left or right'} edge onto another block to connect · <b>drag the block</b> to move it (dashed targets show where it can go; Esc cancels). Ctrl+Z undoes. Ctrl+scroll or Ctrl +/− zooms; Ctrl+0 fits.
+    Hover a connection: <b>+</b> insert · <b>{vertical ? '← →' : '↑ ↓'}</b> branch · <b>×</b> disconnect. Hover a block: the <b>dashed bar</b> on a side adds a block there (before or after takes over all its connections on that side) · <b>⇄</b> or <b>double-click</b> changes it to another block · <b>×</b> removes it · drag a dot on its {vertical ? 'top or bottom' : 'left or right'} edge onto another block to connect · <b>drag the block</b> to move it (dashed targets show where it can go; Esc cancels). Ctrl+Z undoes. Ctrl+scroll or Ctrl +/− zooms; Ctrl+0 fits.
     {/if}
   </footer>
 </div>

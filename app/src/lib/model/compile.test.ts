@@ -187,6 +187,23 @@ describe('compile keeps the preset’s shape', () => {
     if (plain.ok) expect(cellOf(plain.grid, 'Chorus 1')).toEqual([[2, 6]]);
   });
 
+  it('an add after a block that feeds two takes over both, and before one fed by two, both (Shunts)', () => {
+    const grid = MOCK_PRESETS.find((m) => m.id === 'slots')!.grid();
+    const c = chainOf(grid);
+    const [drv, x, y] = [info('Drive 1'), info('Chorus 1'), info('Flanger 1')].map((b) => b.effectId);
+    const after = expectShapeKept(grid, insertAfter(c, drv, info('Chorus 1')));
+    if (!after.ok) throw new Error(after.error);
+    const ca = chainOf(after.grid);
+    expect(ca.edges.filter((e) => e.from === drv).map((e) => e.to)).toEqual([x]);
+    expect(ca.edges.filter((e) => e.from === x).map((e) => e.to).sort()).toEqual([info('Amp 1').effectId, info('Amp 2').effectId].sort());
+    const peq = info('Parametric EQ 1').effectId;
+    const before = expectShapeKept(grid, insertBefore(c, peq, info('Flanger 1')));
+    if (!before.ok) throw new Error(before.error);
+    const cb = chainOf(before.grid);
+    expect(cb.edges.filter((e) => e.to === peq).map((e) => e.from)).toEqual([y]);
+    expect(cb.edges.filter((e) => e.to === y).map((e) => e.from).sort()).toEqual([info('Cab 1').effectId, info('Cab 2').effectId].sort());
+  });
+
   it('connects several at once, and refuses ones already there or that loop back', () => {
     const grid = MOCK_PRESETS.find((m) => m.id === 'slots')!.grid();
     const c = chainOf(grid);
