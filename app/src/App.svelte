@@ -324,7 +324,9 @@
     if (!t) return null;
     const c = t.res.ok ? gridToChain(t.res.grid, editor.catalog) : t.edit.chain;
     const g = withGaps(c);
-    return { chain: c, gapped: g, layout: computeLayout(g.chain), ghost: t.stand.effectId };
+    // the same yellow as the button that opened the picker, when the add only fits by moving others
+    const big = t.res.ok && editor.grid ? bigMove(t.res, nameOf, diffGrids(editor.grid, t.res.grid).length, vertical) : null;
+    return { chain: c, gapped: g, layout: computeLayout(g.chain), ghost: t.stand.effectId, big };
   });
 
   // Where the placeholder landed on screen, so the picker can sit beside it instead of over it.
@@ -478,6 +480,7 @@
           layout={preview?.layout ?? editor.layout}
           chain={preview?.chain ?? editor.chain}
           ghost={preview?.ghost ?? null}
+          ghostBig={preview?.big ?? null}
           gaps={(preview?.gapped ?? editor.gapped)?.gaps}
           {canAdd}
           moveOptions={optionsFor}

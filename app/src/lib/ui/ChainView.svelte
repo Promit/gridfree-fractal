@@ -16,6 +16,8 @@
     highlight?: number | null;
     /** A block that is not there yet: drawn as a dashed placeholder where it will go. */
     ghost?: number | null;
+    /** The placeholder's add only fits by moving other blocks out of the way: drawn yellow, like its button. */
+    ghostBig?: BigMove | null;
     /** Shunts in the chain (grid columns that only carry a wire), drawn as dashed tiles. */
     gaps?: Map<number, Gap>;
     /** Whether an add-a-block action fits on the device grid (null: no, and its button is hidden), and
@@ -40,7 +42,7 @@
      *  full-size buttons, and a connection's when it is tapped. */
     touch?: boolean;
   }
-  let { layout, chain, catalog, canEdit, highlight = $bindable(null), ghost = null, gaps = new Map(), canAdd = () => ({ big: null }), fit, zoom = 1, fitScale = $bindable(1), moveOptions, selected = null, onselect, onaction, vertical = false, touch = false }: Props = $props();
+  let { layout, chain, catalog, canEdit, highlight = $bindable(null), ghost = null, ghostBig = null, gaps = new Map(), canAdd = () => ({ big: null }), fit, zoom = 1, fitScale = $bindable(1), moveOptions, selected = null, onselect, onaction, vertical = false, touch = false }: Props = $props();
 
   // The layout is in flow steps (x, along the chain) and lanes (y, across it). Drawn sideways, flow runs
   // left to right and lanes top to bottom; drawn turned, flow runs top to bottom and lanes left to right.
@@ -499,7 +501,7 @@
     {/each}
     {#each layout.edges as e, i (`${e.from}>${e.to}`)}
       {@const d = pathD(e.points)}
-      <path {d} class="wire" class:lit={edgeLit(e, i)} class:ghost={isGhostEdge(e)} />
+      <path {d} class="wire" class:lit={edgeLit(e, i)} class:ghost={isGhostEdge(e)} class:big={isGhostEdge(e) && !!ghostBig} />
       {#if !isGhostEdge(e) && !isSharedEdge(e)}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <path
@@ -531,9 +533,9 @@
     {#if gaps.has(n.id)}
       <!-- slots are drawn below, merged where they stack -->
     {:else if b && n.id === ghost}
-      <div class="block ghost" style:left="{cx(n) - BW / 2}px" style:top="{cy(n) - BH / 2}px" style:width="{BW}px" style:height="{BH}px">
+      <div class="block ghost" class:big={!!ghostBig} title={ghostBig?.tip} style:left="{cx(n) - BW / 2}px" style:top="{cy(n) - BH / 2}px" style:width="{BW}px" style:height="{BH}px">
         <div class="title">New block</div>
-        <div class="sub">goes here</div>
+        <div class="sub">{ghostBig ? `goes here, ${ghostBig.short}` : 'goes here'}</div>
       </div>
     {:else if b}
       {@const loose = !hasIn(n.id) && !hasOut(n.id)}
