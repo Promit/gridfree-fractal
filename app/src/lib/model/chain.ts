@@ -73,6 +73,10 @@ export function topoOrder(chain: Chain, priority?: (id: number) => number): numb
 }
 
 /** Is `to` reachable from `from` along the chain's edges? */
+/** Whether from → to could be added: not one block to itself, not there already, and not a loop back. */
+export const connectable = (chain: Chain, from: number, to: number) =>
+  from !== to && !chain.edges.some((e) => e.from === from && e.to === to) && !reaches(chain, to, from);
+
 export function reaches(chain: Chain, from: number, to: number): boolean {
   const stack = [from];
   const seen = new Set<number>();

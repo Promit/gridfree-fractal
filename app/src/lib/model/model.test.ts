@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BlockInfo, Grid } from './types';
-import { gridToChain } from './chain';
+import { connectable, gridToChain } from './chain';
 import { computeLayout } from './layout';
 import { compileGrid } from './compile';
 import { applyOps, diffGrids, gridSignature } from './diff';
@@ -299,5 +299,21 @@ describe('slots: collapsing and closing', () => {
     if (!res.ok) throw new Error(res.error);
     expect(findGaps(gridToChain(res.grid, catalog))).toHaveLength(0);
     expect(res.moved).toHaveLength(3); // one side of the fan: Cab, Delay, Output (or Input, Amp, Reverb)
+  });
+});
+
+describe('connectable', () => {
+  it('offers a connection only where there is none, and none that loops back', () => {
+    const chain = gridToChain(fm9, catalog);
+    const id = (n: string) => chain.blocks.find((b) => b.name === n)!.id;
+    const ids = chain.blocks.map((b) => b.id);
+    const [inp, out] = [id('Input 1'), id('Output 1')];
+    // the input is upstream of everything, the output downstream: nothing can feed one or leave the other
+    expect(ids.some((b) => connectable(chain, b, inp))).toBe(false);
+    expect(ids.some((b) => connectable(chain, out, b))).toBe(false);
+    for (const e of chain.edges) expect(connectable(chain, e.from, e.to)).toBe(false);
+    expect(connectable(chain, inp, inp)).toBe(false);
+    // a skip ahead along the line is fine
+    expect(connectable(chain, inp, out)).toBe(true);
   });
 });

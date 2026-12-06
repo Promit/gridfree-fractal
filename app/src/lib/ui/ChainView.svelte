@@ -6,6 +6,7 @@
   import type { MovePlan, MoveTarget } from '../model/move';
   import { listNames, type BigMove } from './bigMove';
   import { feedbackLinks } from '../model/feedback';
+  import { connectable } from '../model/chain';
 
   interface Props {
     layout: Layout;
@@ -70,6 +71,9 @@
   const blockById = $derived(new Map(chain.blocks.map((b) => [b.id, b])));
   const hasIn = (id: number) => chain.edges.some((e) => e.to === id);
   const hasOut = (id: number) => chain.edges.some((e) => e.from === id);
+  // a connection dot shows only when there is something to drag it to
+  const canFeedIn = (id: number) => chain.blocks.some((b) => connectable(chain, b.id, id));
+  const canFeedOut = (id: number) => chain.blocks.some((b) => connectable(chain, id, b.id));
 
   function pathD(points: [number, number][]): string {
     // worked out along the flow (f) and across it (l), then laid down whichever way the view runs
@@ -535,9 +539,11 @@
           <button class="b change" title="Change to another block, in the same cell with the same connections" onclick={(ev) => act({ kind: 'replace', block: n.id }, ev)}>⇄</button>
           <button class="b remove" title="Remove block" onclick={(ev) => act({ kind: 'remove', block: n.id }, ev)}>×</button>
         {/if}
-        {#if hovered || tapped}
+        {#if (hovered || tapped) && canFeedIn(n.id)}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div class="port in" title="Drag onto a block to connect it into this one" onpointerdown={(ev) => startDrag(n.id, -1, ev)}></div>
+        {/if}
+        {#if (hovered || tapped) && canFeedOut(n.id)}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div class="port out" title="Drag onto a block to connect this one into it" onpointerdown={(ev) => startDrag(n.id, 1, ev)}></div>
         {/if}
