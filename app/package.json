@@ -11,7 +11,8 @@
     "build:pages": "vite build --mode pages",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run",
-    "fixtures": "node scripts/make-fixtures.mjs"
+    "fixtures": "node scripts/make-fixtures.mjs",
+    "setup": "node scripts/setup.mjs"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.3",

@@ -27,26 +27,20 @@ jobs:
       run:
         working-directory: app
     steps:
+      # with the submodules (vendor/forgefx-midi, vendor/ForgeFX) at their pinned commits
       - uses: actions/checkout@v5
+        with:
+          submodules: true
       - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: app/package-lock.json
-      # Browser Direct (the unit over Web MIDI, no ForgeFX server) bundles ForgeFX's browser runtime from
-      # vendor/, which this repository does not hold: fetch both clones at the commits the app was tested
-      # with and build them. Without them the demo still builds, just without "Connect over USB".
-      - name: Fetch and build ForgeFX (for Browser Direct)
-        working-directory: .
-        run: |
-          fetch() { git init -q "$1" && git -C "$1" fetch -q --depth 1 "$2" "$3" && git -C "$1" checkout -q FETCH_HEAD; }
-          # forgefx-midi with the 6-row cable encoding fix (see README, "Local patches")
-          fetch vendor/forgefx-midi https://github.com/Promit/forgefx-midi.git d1aecc1d9bcd26f20f5d00430db7a9260ee14af2
-          fetch vendor/ForgeFX https://github.com/sKuhLight/ForgeFX.git 78f743ef3af4090f5a0c0dd5929e6325471fd108
-          (cd vendor/forgefx-midi && npm ci && npm run build)
-          # the server's native MIDI/serial modules are never used by the browser runtime: skip building them
-          (cd vendor/ForgeFX/server && npm ci --ignore-scripts && npm run build)
-          test -f vendor/ForgeFX/server/dist/runtime/index.js
+      # Browser Direct (the unit over Web MIDI, no ForgeFX server) bundles ForgeFX's browser runtime: build
+      # it, as `npm run setup` does locally. The server's native MIDI/serial modules are never used by the
+      # browser runtime, so they're skipped.
+      - name: Build ForgeFX (for Browser Direct)
+        run: npm run setup -- --browser-only
       - run: npm ci
       - run: npm test
       - run: npm run check

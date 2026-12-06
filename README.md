@@ -7,16 +7,24 @@ Edits are made on that chain and compiled back to grid placements, shunts and ca
 
 ```
 app/        the prototype (Vite + Svelte 5 + TypeScript)
-vendor/     upstream clones: ForgeFX (HTTP API), forgefx-midi (codec), Axis (reference UI) — see "Local patches"
+vendor/     submodules: forgefx-midi (codec, Promit's fork with the cable fix) and ForgeFX (HTTP API and
+            browser runtime), pinned to the commits the app was tested with — see "Vendored code"
 .claude/    launch.json: forgefx (:5056), chain (:5180), axis (:5173)
 ```
 
 ## Running
 
 ```powershell
+git clone --recursive https://github.com/Promit/gridfree-fractal.git
+npm ci --prefix app
+npm run setup --prefix app                   # builds vendor/forgefx-midi, then vendor/ForgeFX (only to reach a unit)
 npm run dev --prefix vendor/ForgeFX/server   # device API on :5056; owns the FM9's MIDI port (close FM9-Edit first)
 npm run dev --prefix app                     # editor on http://localhost:5180 (proxies /api to :5056)
 ```
+
+The offline presets, tests and build need only `npm ci --prefix app`. `npm run setup` is for reaching a real unit,
+through the ForgeFX server or over USB in the browser. It checks out the submodules if the clone wasn't recursive,
+then installs and builds both. Stop a running ForgeFX server first, since its `node_modules` are reinstalled.
 
 The source menu picks **Live device** or an offline preset on a mock device. Offline presets: two real decoded
 dumps (FM9 and FM3), a synthetic twin-amp rig, a snapshot, and an empty grid. The mock follows the same rules
@@ -66,8 +74,8 @@ Editing works as above: locked until you allow the loaded preset, and the same p
 Windows lets one program at a time hold a MIDI port: quit the ForgeFX server and FM9-Edit before connecting, and
 switch to an offline preset to let the port go again.
 
-The runtime comes from the vendored clones (`vendor/ForgeFX/server/dist/runtime`, which needs
-`npm run build` in `vendor/forgefx-midi`, then in `vendor/ForgeFX/server`). `app/vite.config.ts` points the
+The runtime comes from the submodules (`vendor/ForgeFX/server/dist/runtime`, built by `npm run setup --prefix app`,
+or by `npm run setup --prefix app -- --browser-only` without the server's native MIDI modules). `app/vite.config.ts` points the
 import there, or builds without Browser Direct when it's missing. It loads only on connect (about 1.25 MB
 gzipped). The code is in `app/src/lib/device/direct.ts` (the runtime assembly) and `webmidi.ts` (ForgeFX's
 Transport over Web MIDI, sharing ForgeFX's request queue).
@@ -82,8 +90,8 @@ mode on :5181. `app/.env.pages` lists the presets the demo offers, in menu order
 that list is not bundled at all, so a dump you'd rather not publish can stay out.
 
 `.github/workflows/pages.yml` tests, builds and deploys the demo. For now it runs only when started by hand
-(**Actions → Deploy demo to GitHub Pages → Run workflow**). It fetches forgefx-midi and ForgeFX at pinned commits
-and builds them first, for Browser Direct; move those pins when you update `vendor/`. To turn it on, set
+(**Actions → Deploy demo to GitHub Pages → Run workflow**). It checks out the submodules at their pinned commits
+and builds them first with `npm run setup -- --browser-only`, for Browser Direct. To turn it on, set
 **Settings → Pages → Source** to **GitHub Actions**, then add the `push: branches: [main]` trigger back (the
 workflow's header says where) to deploy on every push to `main`.
 
@@ -110,7 +118,23 @@ tests and snapshots the block catalog from a running ForgeFX.
 - Output need not be in the last column.
 - Writes through ForgeFX take about 0.5 s each, so a 14-write edit takes around 7 s.
 
-## Local patches (vendor/forgefx-midi)
+## Vendored code
+
+`vendor/forgefx-midi` and `vendor/ForgeFX` are git submodules, so this repo records the exact commit of each
+(`git submodule status` lists them):
+
+- **forgefx-midi**: [Promit/forgefx-midi](https://github.com/Promit/forgefx-midi), branch
+  `fix/gen3-6row-cable-encoding`, which is upstream plus the cable fix below.
+- **ForgeFX**: upstream [sKuhLight/ForgeFX](https://github.com/sKuhLight/ForgeFX), `main`.
+
+To move a pin, check out the new commit inside the submodule, rebuild with `npm run setup --prefix app`, test, then
+commit the submodule path here (`git add vendor/ForgeFX`). **Push a commit to its GitHub repo before committing
+it as the pin.** A pin to a commit that is only on your machine gives everyone else "reference is not a tree"
+when they clone. `git submodule update --remote` moves both to the tip of their branches. Axis (`vendor/Axis`,
+the reference UI) isn't part of this repo: clone [sKuhLight/Axis](https://github.com/sKuhLight/Axis) there by
+hand if you want it.
+
+## The cable-encoding fix (forgefx-midi)
 
 The cable frame (`fn 0x01 sub 0x35`) is plain bit-packing of the source and destination cell indices,
 `pos = (col−1)·rows + (row−1)`, for every grid size:
@@ -126,6 +150,9 @@ and for one cable in every category where the two formulas differ, all wired cor
 is the same bit-packing, which is why the FM3 was never affected.
 
 The patch is in `src/gen3/axe-fx-iii/setParam.ts`, and the goldens are updated in
-`test/gen3/axe-fx-iii/routing.test.ts`. All forgefx-midi (139) and ForgeFX (74 suites) tests pass. Upstream should
-hear about this. Until it is fixed there, re-apply `patches/forgefx-midi-cable-encoding.patch` after re-cloning (`git -C vendor/forgefx-midi apply ../../patches/forgefx-midi-cable-encoding.patch`, then `npm run build` there).
+`test/gen3/axe-fx-iii/routing.test.ts`. All forgefx-midi (139) and ForgeFX (74 suites) tests pass. The fix is
+commit `d1aecc1` on the fork's `fix/gen3-6row-cable-encoding` branch, which the submodule pins.
+`patches/forgefx-midi-cable-encoding.patch` is the same change as a plain patch, and
+`patches/upstream-pr-cable-encoding.md` is a write-up for upstream. Once upstream has the fix, point the submodule
+back at [sKuhLight/forgefx-midi](https://github.com/sKuhLight/forgefx-midi) (`git submodule set-url`, then move the pin).
 Axe-Fx III frames change the same way but have not been tried on a III.

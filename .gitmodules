@@ -1,0 +1,8 @@
+[submodule "vendor/forgefx-midi"]
+	path = vendor/forgefx-midi
+	url = https://github.com/Promit/forgefx-midi.git
+	branch = fix/gen3-6row-cable-encoding
+[submodule "vendor/ForgeFX"]
+	path = vendor/ForgeFX
+	url = https://github.com/sKuhLight/ForgeFX.git
+	branch = main
