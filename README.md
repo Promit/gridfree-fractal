@@ -81,9 +81,11 @@ works from any subpath, such as `https://<user>.github.io/<repo>/`. `npm run dev
 mode on :5181. `app/.env.pages` lists the presets the demo offers, in menu order. A dump-backed preset left off
 that list is not bundled at all, so a dump you'd rather not publish can stay out.
 
-`.github/workflows/pages.yml` tests, builds and deploys the demo on every push to `main`. It fetches forgefx-midi
-and ForgeFX at pinned commits and builds them first, for Browser Direct; move those pins when you update
-`vendor/`. To turn it on, push the repo to GitHub and set **Settings → Pages → Source** to **GitHub Actions**.
+`.github/workflows/pages.yml` tests, builds and deploys the demo. For now it runs only when started by hand
+(**Actions → Deploy demo to GitHub Pages → Run workflow**). It fetches forgefx-midi and ForgeFX at pinned commits
+and builds them first, for Browser Direct; move those pins when you update `vendor/`. To turn it on, set
+**Settings → Pages → Source** to **GitHub Actions**, then add the `push: branches: [main]` trigger back (the
+workflow's header says where) to deploy on every push to `main`.
 
 `npm test --prefix app` runs the model tests: grid↔chain, layout, compile, diff, and device-rule round trips.
 Test fixtures come from `npm run fixtures --prefix app`, which decodes the `.syx` dumps that ship with ForgeFX's

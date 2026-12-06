@@ -3,9 +3,11 @@
 # One-time setup on GitHub: Settings → Pages → Source: "GitHub Actions".
 name: Deploy demo to GitHub Pages
 
+# Run by hand only (Actions → Deploy demo to GitHub Pages → Run workflow) until Pages is set up. To
+# deploy on every push to main, add back:
+#   push:
+#     branches: [main]
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
