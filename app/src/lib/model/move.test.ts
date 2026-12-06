@@ -162,12 +162,33 @@ describe('move: what is on offer', () => {
       if (t.kind === 'cell') expect(chain.blocks.some((b) => b.pos!.row === t.pos.row && b.pos!.col === t.pos.col)).toBe(false);
     }
   });
-  it('offers every other connection, every other block to swap with, and the free ends', () => {
+  it('offers every other connection, every other block to swap with, and both sides of every other block', () => {
     const inserts = targets.filter((t) => t.kind === 'insert');
     expect(inserts).toHaveLength(chain.edges.filter((e) => e.from !== DRV && e.to !== DRV).length);
     expect(targets.filter((t) => t.kind === 'swap')).toHaveLength(chain.blocks.length - 1);
-    expect(targets.filter((t) => t.kind === 'before').map((t) => (t as { block: number }).block)).toEqual([IN]);
-    expect(targets.filter((t) => t.kind === 'after').map((t) => (t as { block: number }).block)).toEqual([OUT]);
+    const others = chain.blocks.filter((b) => b.id !== DRV).map((b) => b.id);
+    expect(targets.filter((t) => t.kind === 'before').map((t) => (t as { block: number }).block)).toEqual(others);
+    expect(targets.filter((t) => t.kind === 'after').map((t) => (t as { block: number }).block)).toEqual(others);
+  });
+  it('offers a splice that wires the block in the same way once, as the side of a block rather than a connection', () => {
+    for (const p of MOCK_PRESETS.filter((m) => m.id !== 'empty')) {
+      const g = p.grid();
+      const c = chainOf(g);
+      for (const b of c.blocks) {
+        const ok = moveOptions(c, g, b.id).filter((x): x is Extract<MovePlan, { ok: true }> => x.ok && x.target.kind !== 'cell' && x.target.kind !== 'swap');
+        const keys = ok.map((x) => x.wiring);
+        expect(new Set(keys).size, `${p.id}: ${b.name}`).toBe(keys.length);
+        // a connection out of a block's only output wires in the same as after that block, and is not offered
+        for (const x of ok)
+          if (x.target.kind === 'insert') {
+            const { from, to } = x.target.edge;
+            const after = planMove(c, g, b.id, { kind: 'after', block: from });
+            const before = planMove(c, g, b.id, { kind: 'before', block: to });
+            if (after.ok) expect(after.wiring, `${p.id}: ${b.name} on ${from}>${to}`).not.toBe(x.wiring);
+            if (before.ok) expect(before.wiring, `${p.id}: ${b.name} on ${from}>${to}`).not.toBe(x.wiring);
+          }
+      }
+    }
   });
   it('offers the free cells right above and below each block, its own included', () => {
     const beside = targets.filter((t) => t.kind === 'cell' && t.beside) as Extract<MoveTarget, { kind: 'cell' }>[];

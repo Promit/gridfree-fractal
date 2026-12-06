@@ -1,6 +1,9 @@
 // Moving a block by dragging it. What a drop does depends on where it lands:
-//  splice: a connection, or before/after a free end of the chain. The block leaves its spot, its old
-//          neighbours are joined up the way removing it would, and it is wired in at the new spot.
+//  splice: before or after a block, taking over all of its connections on that side (like the add bars
+//          around a block), or a connection. The block leaves its spot, its old neighbours are joined
+//          up the way removing it would, and it is wired in at the new spot. A drop that comes out the
+//          same as another (a connection out of a block with one output is the same as after it) is
+//          offered once, as the side of the block.
 //  cell:   an empty slot, or the free cell above/below a block. A plain grid move: the block keeps
 //          every connection that still runs left to right from the new cell, and the others go. Above
 //          the top row or below the bottom one, whole rows slide over to make room (see compile).
@@ -20,7 +23,19 @@ export type MoveTarget =
   | { kind: 'cell'; pos: GridPos; beside?: { block: number; dir: -1 | 1 } };
 
 export type MovePlan =
-  | { ok: true; block: number; target: MoveTarget; grid: Grid; moved: number[]; dropped: Edge[]; label: string; strategy: 'stable' | 'compact' | 'slide'; slid?: -1 | 1 }
+  | {
+      ok: true;
+      block: number;
+      target: MoveTarget;
+      grid: Grid;
+      moved: number[];
+      dropped: Edge[];
+      label: string;
+      strategy: 'stable' | 'compact' | 'slide';
+      slid?: -1 | 1;
+      /** A splice: the connections it leaves, as a key. Two splices with the same are the same drop. */
+      wiring?: string;
+    }
   | { ok: false; block: number; target: MoveTarget; error: string };
 
 const key = (p: GridPos) => `${p.row},${p.col}`;
@@ -44,18 +59,16 @@ export function movedBlocks(chain: Chain, grid: Grid): number[] {
 export function moveTargets(chain: Chain, grid: Grid, id: number): MoveTarget[] {
   const pos = positions(chain);
   const here = pos.get(id);
-  const hasIn = new Set(chain.edges.map((e) => e.to));
-  const hasOut = new Set(chain.edges.map((e) => e.from));
   const occupied = new Set([...pos.values()].map(key));
   const out: MoveTarget[] = [];
 
-  for (const e of chain.edges) if (e.from !== id && e.to !== id) out.push({ kind: 'insert', edge: e });
+  // the sides of a block first: where a connection's drop is the same, the side is what's offered
   for (const b of chain.blocks) {
     if (b.id === id) continue;
-    if (!hasIn.has(b.id)) out.push({ kind: 'before', block: b.id });
-    if (!hasOut.has(b.id)) out.push({ kind: 'after', block: b.id });
-    if (b.pos && here) out.push({ kind: 'swap', block: b.id });
+    out.push({ kind: 'after', block: b.id }, { kind: 'before', block: b.id });
   }
+  for (const e of chain.edges) if (e.from !== id && e.to !== id) out.push({ kind: 'insert', edge: e });
+  for (const b of chain.blocks) if (b.id !== id && b.pos && here) out.push({ kind: 'swap', block: b.id });
   if (!here) return out;
 
   // free cells right above and below each block (the dragged one too: that nudges it a row), and just
@@ -74,8 +87,11 @@ export function moveTargets(chain: Chain, grid: Grid, id: number): MoveTarget[] 
 
 const describe = (t: MoveTarget) => (t.kind === 'insert' ? `insert:${t.edge.from}>${t.edge.to}` : t.kind === 'cell' ? `cell:${key(t.pos)}` : `${t.kind}:${t.block}`);
 
-/** Work out one drop: the grid it leads to and which blocks move, or why it can't be done. */
-export function planMove(chain: Chain, grid: Grid, id: number, target: MoveTarget): MovePlan {
+const SAME = 'The same as another drop';
+
+/** Work out one drop: the grid it leads to and which blocks move, or why it can't be done. `offered`:
+ *  the wiring of splices already on offer, which a splice that wires in the same need not compile. */
+export function planMove(chain: Chain, grid: Grid, id: number, target: MoveTarget, offered?: Set<string>): MovePlan {
   const fail = (error: string): MovePlan => ({ ok: false, block: id, target, error });
   const x = chain.blocks.find((b) => b.id === id);
   if (!x) return fail(`#${id} is not in the preset`);
@@ -85,7 +101,7 @@ export function planMove(chain: Chain, grid: Grid, id: number, target: MoveTarge
   const at = (g: Grid, n: number) => g.cells.find((c) => !c.isShunt && c.effectId === n);
   // a cell move or a swap moves only the blocks it is about: if the wiring can't be routed with
   // everything else where it is, the drop is refused rather than rearranging the preset
-  const finish = (res: ReturnType<typeof compileGrid>, label: string, dropped: Edge[], mustLand: [number, GridPos][] = []): MovePlan => {
+  const finish = (res: ReturnType<typeof compileGrid>, label: string, dropped: Edge[], mustLand: [number, GridPos][] = [], wiring?: string): MovePlan => {
     if (!res.ok) return fail(res.error);
     if (mustLand.length && res.strategy === 'compact') return fail(`No room to route the connections with ${mustLand.map(([n, p]) => `${name(n)} at r${p.row + 1}c${p.col + 1}`).join(' and ')}`);
     // (off the grid, the rows slide first: the block lands on the edge row)
@@ -96,7 +112,7 @@ export function planMove(chain: Chain, grid: Grid, id: number, target: MoveTarge
       if (!c || c.row !== q.row || c.col !== q.col) return fail(`No room to route the connections with ${name(n)} at r${q.row + 1}c${q.col + 1}`);
     }
     if (gridSignature(res.grid) === gridSignature(grid)) return fail('Nothing would change');
-    return { ok: true, block: id, target, grid: res.grid, moved: movedBlocks(chain, res.grid), dropped, label, strategy: res.strategy, slid: res.slid };
+    return { ok: true, block: id, target, grid: res.grid, moved: movedBlocks(chain, res.grid), dropped, label, strategy: res.strategy, slid: res.slid, wiring };
   };
 
   try {
@@ -115,7 +131,9 @@ export function planMove(chain: Chain, grid: Grid, id: number, target: MoveTarge
         edit = target.kind === 'before' ? insertBefore(rest, target.block, info) : insertAfter(rest, target.block, info);
         label = `Move ${x.name} ${target.kind} ${name(target.block)}`;
       }
-      return finish(compileGrid(edit.chain, { ...opts, hints: edit.hints }), label, []);
+      const wiring = edit.chain.edges.map((e) => `${e.from}>${e.to}`).sort().join(' ');
+      if (offered?.has(wiring)) return fail(SAME);
+      return finish(compileGrid(edit.chain, { ...opts, hints: edit.hints }), label, [], [], wiring);
     }
 
     const here = pos.get(id);
@@ -150,16 +168,21 @@ export function planMove(chain: Chain, grid: Grid, id: number, target: MoveTarge
   }
 }
 
-/** The drops on offer for a block, worked out in full. */
+/** The drops on offer for a block, worked out in full. Splices that wire it in the same (after a block
+ *  and before the one it alone feeds, or a connection and the side of the block it is the only one
+ *  out of or into) are offered once, as the first of them: a side of a block over a connection. */
 export function moveOptions(chain: Chain, grid: Grid, id: number): MovePlan[] {
   const plans: MovePlan[] = [];
   const seen = new Set<string>();
+  const landed = new Set<string>();
   for (const t of moveTargets(chain, grid, id)) {
-    const plan = planMove(chain, grid, id, t);
     // the same cell can be next to two blocks: offer it beside each
     const k = describe(t) + (t.kind === 'cell' && t.beside ? `@${t.beside.block}${t.beside.dir}` : '');
     if (seen.has(k)) continue;
     seen.add(k);
+    const plan = planMove(chain, grid, id, t, landed);
+    if (!plan.ok && plan.error === SAME) continue;
+    if (plan.ok && plan.wiring !== undefined) landed.add(plan.wiring);
     plans.push(plan);
   }
   return plans;

@@ -48,6 +48,12 @@ there. The bars before and after take over all of the block's connections on tha
 block that feeds two others, the new block feeds both. A connection's own tools branch from it or remove it.
 Above and below add a block in parallel. A side that can't take a block shows no bar.
 
+Dragging a block shows its drop targets the same way: a bar before and after every other block, which wires it
+in there taking over that side's connections, a bar above and below a block for the free cell there, and a
+dashed outline on a block to swap with. A connection is a target, drawn dashed over the wire, only where a
+drop on it wires the block in differently from every side bar: out of a block with several outputs and into
+one with several inputs. Anywhere else the side bar does the same, and only the bar is shown.
+
 An add that moves two or more blocks, or a drop that moves any block but the one dropped, shows in **yellow**:
 its bar or button, or its drop target while dragging. Its tip says what moves, which way, and how many writes it
 takes. Blocks move when the rest of a line is pushed along to make room, when blocks squeeze into spare columns,

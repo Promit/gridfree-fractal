@@ -283,8 +283,9 @@
   }
 
   // Drag a block by its body to move it. Once the pointer has gone a few pixels, every drop the
-  // block can take is shown as a dashed target: a dot on a connection (splice it in there), a bar
-  // beside a free end (splice it before/after), a bar above or below a block (move to that free
+  // block can take is shown as a dashed target: a bar on a side of a block (before or after it, taking
+  // over its connections on that side, as the add bars do), a connection itself, drawn dashed, where
+  // splicing into it does something no side bar does, a bar above or below a block (move to that free
   // cell), or another block (swap the two). Drops that can't be done
   // are not shown. The target under the pointer says what it will do.
   type Okay = MovePlan & { ok: true; big?: BigMove | null };
@@ -358,8 +359,10 @@
 
   const BAR = 14; // thickness of a bar target
   const GAP = 3; // between a bar and the tile it hugs
-  const DOT = 30;
-  type TargetBox = { i: number; left: number; top: number; w: number; h: number; shape: 'dot' | 'bar' | 'swap'; big?: boolean };
+  type TargetBox = { i: number; left: number; top: number; w: number; h: number; shape: 'bar' | 'swap'; big?: boolean };
+  /** A connection to drop on: the wire itself, drawn dashed. Wires that fan out or in, or cross, keep
+   *  apart along most of their length, where dots at their middles would pile up. */
+  type WireTarget = { i: number; d: string; big?: boolean };
   function boxFor(t: MoveTarget, i: number): TargetBox | null {
     const tile = (id: number) => {
       const n = layout.nodes.get(id);
@@ -374,10 +377,7 @@
       vertical
         ? { left: dir < 0 ? b.l - GAP - BAR : b.l + BW + GAP, top: b.t, w: BAR, h: BH, shape: 'bar' }
         : { left: b.l, top: dir < 0 ? b.t - GAP - BAR : b.t + BH + GAP, w: BW, h: BAR, shape: 'bar' };
-    if (t.kind === 'insert') {
-      const e = layout.edges.find((x) => x.from === t.edge.from && x.to === t.edge.to);
-      return e ? { i, left: at(...e.mid)[0] - DOT / 2, top: at(...e.mid)[1] - DOT / 2, w: DOT, h: DOT, shape: 'dot' } : null;
-    }
+    if (t.kind === 'insert') return null; // a wire target, not a box
     if (t.kind === 'before' || t.kind === 'after') {
       const b = tile(t.block);
       return b ? { i, ...flowBar(b, t.kind === 'after') } : null;
@@ -420,12 +420,29 @@
     move
       ? move.options
           .map((p, i): TargetBox | null => {
-            const b = boxFor(p.target, i);
+            const b = p.target.kind === 'insert' ? null : boxFor(p.target, i);
             return b && { ...b, big: !!p.big };
           })
           .filter((b): b is TargetBox => b !== null)
       : []
   );
+  const wireTargets = $derived(
+    move
+      ? move.options.flatMap((p, i): WireTarget[] => {
+          const t = p.target;
+          if (t.kind !== 'insert') return [];
+          const e = layout.edges.find((x) => x.from === t.edge.from && x.to === t.edge.to);
+          return e ? [{ i, d: pathD(e.points), big: !!p.big }] : [];
+        })
+      : []
+  );
+  /** Halfway along a connection as drawn: its hover tools go there, on the wire whatever its shape. */
+  function wireMid(e: { from: number; to: number; mid: [number, number] }): [number, number] {
+    const el = canvas?.querySelector<SVGPathElement>(`path.wire[data-edge="${e.from}>${e.to}"]`);
+    if (!el) return at(...e.mid);
+    const p = el.getPointAtLength(el.getTotalLength() / 2);
+    return [p.x, p.y];
+  }
   const hovered = $derived(move && move.hover !== null ? move.options[move.hover] : null);
 </script>
 
@@ -462,7 +479,7 @@
     {/each}
     {#each layout.edges as e, i (`${e.from}>${e.to}`)}
       {@const d = pathD(e.points)}
-      <path {d} class="wire" class:lit={edgeLit(e, i)} class:ghost={isGhostEdge(e)} class:big={isGhostEdge(e) && !!ghostBig} />
+      <path {d} class="wire" data-edge="{e.from}>{e.to}" class:lit={edgeLit(e, i)} class:ghost={isGhostEdge(e)} class:big={isGhostEdge(e) && !!ghostBig} />
       {#if !isGhostEdge(e)}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <path
@@ -478,6 +495,13 @@
           }}
         />
       {/if}
+    {/each}
+    <!-- connections to drop a dragged block on: under the tiles, which cover a wire's ends -->
+    {#each wireTargets as t (t.i)}
+      <g data-target={t.i} class:on={move?.hover === t.i} class:big={t.big}>
+        <path d={t.d} class="wire-target" />
+        <path d={t.d} class="wire-target-hit" />
+      </g>
     {/each}
     {#if drag}
       {@const a = layout.nodes.get(drag.id)}
@@ -558,7 +582,7 @@
     {@const down: ChainAction = { kind: 'branch', edge, dir: 1 }}
     {@const fUp = canAdd(up)}
     {@const fDown = canAdd(down)}
-    {@const p = at(...e.mid)}
+    {@const p = wireMid(e)}
     <!-- for a finger, full size whatever the zoom -->
     {@const z = touch ? 1 / scale : 1}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -1118,9 +1142,26 @@
     position: absolute;
     inset: -7px;
   }
-  .target.dot {
-    border-radius: 50%;
-    background: var(--bg);
+  /* a connection to drop on: the wire drawn dashed over itself, solid and thicker under the pointer */
+  .wire-target {
+    fill: none;
+    stroke: color-mix(in srgb, var(--accent) 75%, transparent);
+    stroke-width: 3;
+    stroke-dasharray: 7 5;
+  }
+  .wire-target-hit {
+    fill: none;
+    stroke: transparent;
+    stroke-width: 20;
+    pointer-events: stroke;
+  }
+  .touch .wire-target-hit {
+    stroke-width: 36;
+  }
+  .on .wire-target {
+    stroke: var(--accent);
+    stroke-width: 5;
+    stroke-dasharray: none;
   }
   .target.swap::before {
     inset: 0;
