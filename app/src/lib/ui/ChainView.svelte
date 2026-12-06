@@ -8,7 +8,7 @@
   import { BH, BW, geometry } from './chainGeometry';
   import { onDestroy } from 'svelte';
   import { feedbackLinks } from '../model/feedback';
-  import { connectable } from '../model/chain';
+  import { blockName, connectable } from '../model/chain';
 
   interface Props {
     layout: Layout;
@@ -664,8 +664,9 @@
       </div>
     {/if}
     {#if hoveredDrop}
-      {@const n = hoveredDrop.moved.length}
-      {@render dropLabel(move.x, move.y, hoveredDrop.label, hoveredDrop.big, n > 1 ? `${n} blocks move: you'll be asked first` : 'only this block moves')}
+      <!-- not a big move: at most one other block (a swap's partner, or a neighbour nudged along) goes too -->
+      {@const other = hoveredDrop.moved.find((id) => id !== move?.id)}
+      {@render dropLabel(move.x, move.y, hoveredDrop.label, hoveredDrop.big, other === undefined ? 'only this block moves' : `${blockName(chain, other)} moves too`)}
     {/if}
   {/if}
 </div>

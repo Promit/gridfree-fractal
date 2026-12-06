@@ -86,7 +86,7 @@ The view is `app/src/lib/ui/ChainView.svelte`, with its drawing geometry (tile p
 loops) in `chainGeometry.ts`. The app (`app/src/App.svelte`) decides what each action does:
 every add, connection and drop is compiled before it is offered, so the view shows only what can be done.
 `app/src/lib/ui/bigMove.ts` decides which of those are **big moves** (yellow, and asked about first): an add or a
-connection that moves two or more blocks, or a drop that moves any block besides the dragged one. The editor
+connection that moves two or more blocks, or a drop that moves two or more besides the dragged one. The editor
 state, the device lock and the write queue are in `app/src/lib/editor.svelte.ts`. Feedback Send/Return links
 are worked out in `app/src/lib/model/feedback.ts`.
 

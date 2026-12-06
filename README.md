@@ -70,9 +70,9 @@ lets only one program at a time hold the unit's MIDI port.
   another way.
 - **Undo** with Ctrl+Z.
 
-**Yellow means other blocks move.** An add or a connection that has to move two or more other blocks to make
-room, or a drop that moves any block besides the one you drag, is drawn in yellow. Its tooltip says what moves,
-which way, and how many writes it takes, and it asks before writing anything.
+**Yellow means other blocks move.** An add, a connection or a drop that has to move two or more other blocks
+to make room is drawn in yellow. Its tooltip says what moves, which way, and how many writes it takes, and it
+asks before writing anything. Anything smaller, such as swapping two blocks, just happens.
 
 The **Preset** menu has **Clear**, which takes everything off the grid (undo puts it back), and **Revert**,
 which reloads the preset as it is stored on the unit, dropping every unsaved change and the undo history. Both

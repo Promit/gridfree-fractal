@@ -68,14 +68,33 @@ describe('big moves', () => {
     expect(bigMove(r, g, nameOf, false)).toBeNull();
   });
 
-  it('a drop is big whenever a block other than the dropped one moves, whatever made the room', () => {
+  it('a drop is big when it moves two blocks or more besides the dropped one, whatever made the room', () => {
     expect(bigDrop({ strategy: 'stable', moved: [7], grid: gridOf([1, 2, 1], [2, 2, 2], [3, 2, 3], [7, 1, 5]) }, before, nameOf, false, 7)).toBeNull();
     const nudged = gridOf([1, 2, 2], [2, 2, 2], [3, 2, 3], [7, 2, 1]);
-    expect(bigDrop({ strategy: 'stable', moved: [7, 1], grid: nudged }, before, nameOf, false, 7)).toMatchObject({ short: 'moves 1 block', how: 'pushes #1 right' });
-    expect(bigDrop({ strategy: 'compact', moved: [1, 7, 2], grid: nudged }, before, nameOf, false, 7)?.short).toBe('moves 2 blocks');
+    // one neighbour nudged along, or a swap's partner, is what the drop target already shows
+    expect(bigDrop({ strategy: 'stable', moved: [7, 1], grid: nudged }, before, nameOf, false, 7)).toBeNull();
+    const pushed = gridOf([1, 2, 2], [2, 2, 3], [3, 2, 4], [7, 2, 1]);
+    expect(bigDrop({ strategy: 'stable', moved: [1, 7, 2], grid: pushed }, before, nameOf, false, 7)).toMatchObject({ short: 'moves 2 blocks', how: 'pushes #1 and #2 right' });
   });
 
-  it('every drop target on the offline presets that would move another block is yellow', () => {
+  it('swapping Amp 1 and Cab 1, or dropping Cab 1 before Amp 1, just happens (Shunts)', () => {
+    const grid = MOCK_PRESETS.find((m) => m.id === 'slots')!.grid();
+    const chain = gridToChain(grid, catalog);
+    const amp = info('Amp 1').effectId;
+    const cab = info('Cab 1').effectId;
+    const drop = (self: number, label: string) => {
+      const p = moveOptions(chain, grid, self).find((o) => o.ok && o.label === label);
+      if (!p?.ok) throw new Error(`no ${label}`);
+      return bigDrop(p, grid, nameOf, false, self);
+    };
+    expect(drop(amp, 'Swap Amp 1 and Cab 1')).toBeNull();
+    expect(drop(cab, 'Swap Cab 1 and Amp 1')).toBeNull();
+    expect(drop(cab, 'Move Cab 1 before Amp 1')).toBeNull();
+    // moving Amp 1 ahead of the EQ pushes the EQ and Output along: still big
+    expect(drop(amp, 'Move Amp 1 before Parametric EQ 1')?.short).toBe('moves 2 blocks');
+  });
+
+  it('every drop target on the offline presets that would move two other blocks is yellow, and no other', () => {
     let seen = 0;
     for (const m of MOCK_PRESETS) {
       const grid = m.grid();
@@ -84,11 +103,11 @@ describe('big moves', () => {
         for (const p of moveOptions(chain, grid, b.id)) {
           if (!p.ok) continue;
           const others = p.moved.filter((id) => id !== b.id);
-          expect(!!bigDrop(p, grid, nameOf, false, b.id), `${m.id}: ${p.label}`).toBe(others.length > 0);
-          if (others.length && (p.strategy === 'stable' || others.length === 1)) seen++;
+          expect(!!bigDrop(p, grid, nameOf, false, b.id), `${m.id}: ${p.label}`).toBe(others.length >= 2);
+          if (others.length >= 2) seen++;
         }
     }
-    // drops the old test (an add's) left plain though they moved other blocks
+    // some drops on the offline presets are big, so the yellow targets are exercised
     expect(seen).toBeGreaterThan(0);
   });
 });

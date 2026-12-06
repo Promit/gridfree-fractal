@@ -1,7 +1,8 @@
 // An add that moves two or more blocks out of the way (pushed along their row, squeezed into spare
 // columns, or rows sliding over at the top or bottom of the grid) is a big move: drawn yellow, with a tip
-// that says what moves and which way, and it asks before it writes anything. So is a drop that moves any
-// block but the one dropped.
+// that says what moves and which way, and it asks before it writes anything. So is a drop that moves two or
+// more blocks besides the one dropped: the dragged block is meant to move, and so is a swap's partner, or a
+// single neighbour nudged along to make room, which the drop target shows anyway.
 import type { Grid } from '../model/types';
 import { diffGrids } from '../model/diff';
 import type { Strategy } from '../model/compile';
@@ -27,11 +28,12 @@ export function bigMove(r: Compiled, prev: Grid, nameOf: (id: number) => string,
   return describe(r, prev, r.moved, nameOf, vertical);
 }
 
-/** Whether a drop of block `self` is a big move: whether any other block changes cells, as the drop then
- *  asks first. A target that would is drawn yellow, so nothing moves that the drag didn't show. */
+/** Whether a drop of block `self` is a big move: whether two or more other blocks change cells, the same
+ *  threshold as an add's, not counting the dropped block itself. Such a target is drawn yellow, and the drop
+ *  asks first. */
 export function bigDrop(r: Compiled, prev: Grid, nameOf: (id: number) => string, vertical: boolean, self: number): BigMove | null {
   const others = r.moved.filter((id) => id !== self);
-  return others.length ? describe(r, prev, others, nameOf, vertical) : null;
+  return others.length < 2 ? null : describe(r, prev, others, nameOf, vertical);
 }
 
 const WAYS = ['left', 'right', 'up', 'down'];

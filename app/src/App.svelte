@@ -220,8 +220,8 @@
     else askMove(res.moved.length, `${edit.label} only fits if it ${big.how}: ${writeCost(diffGrids(grid, res.grid).length)}. Each line keeps its blocks in order, and block settings are kept.`, write);
   }
 
-  /** A dropped block, worked out again against the grid as it is now. One block moving just happens;
-   *  more asks first, as its yellow target said. */
+  /** A dropped block, worked out again against the grid as it is now. One that moves two other blocks or
+   *  more asks first, as its yellow target said; a swap, or a neighbour nudged along, just happens. */
   function moveBlock(id: number, target: MoveTarget) {
     const chain = editor.chain;
     const grid = editor.grid;

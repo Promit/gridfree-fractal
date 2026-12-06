@@ -64,8 +64,8 @@ These protect the user's presets and are not negotiable:
   surprising, ask first or mark it yellow; don't hide it.
 - **Offer only what can be done.** Every add bar, drop target and connect target is compiled before it is shown.
   Anything that would fail is simply not offered, so a click never ends in an error message.
-- **Show cost, then ask.** An add or connection that moves two or more other blocks, or a drop that moves any
-  block besides the dragged one, is a big move: yellow, with a tip that says what moves, which way
+- **Show cost, then ask.** An add, connection or drop that moves two or more other blocks (the dragged block
+  doesn't count, so a plain swap isn't one) is a big move: yellow, with a tip that says what moves, which way
   (right/left/up/down as drawn, never "along"), and how many writes, and it asks before writing. Anything smaller
   just happens. `bigMove.ts` and `bigMove.test.ts` hold this rule; keep the view, the tests and the
   confirmation in step.
