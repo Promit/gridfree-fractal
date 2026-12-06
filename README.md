@@ -46,7 +46,9 @@ and shows its progress: a click mid-batch could otherwise start another edit on 
 Hovering a block shows a dashed bar on each side, drawn like a drop target, and a click on one adds a block
 there. The bars before and after take over all of the block's connections on that side, however many: after a
 block that feeds two others, the new block feeds both. A connection's own tools branch from it or remove it.
-Above and below add a block in parallel. A side that can't take a block shows no bar.
+Above and below add a block in parallel, and show no bar where another block sits right there: between two
+stacked blocks the gap would hold two bars that mean different things, and making room would slide a whole
+line. A side that can't take a block shows no bar.
 
 Dragging a block shows its drop targets the same way: a bar before and after every other block, which wires it
 in there taking over that side's connections, a bar above and below a block for the free cell there, and a

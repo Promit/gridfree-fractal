@@ -189,7 +189,12 @@
       { key: 'above', action: { kind: 'parallel', block: id, dir: -1 }, tip: `Add a block ${besideWords(-1)} ${name}, in parallel with it` },
       { key: 'below', action: { kind: 'parallel', block: id, dir: 1 }, tip: `Add a block ${besideWords(1)} ${name}, in parallel with it` }
     ];
+    // no bar above or below where another block sits right there: the gap between two stacked tiles
+    // would hold two bars that mean different things, and making room there slides a whole line
+    const pos = blockById.get(id)?.pos;
+    const blocked = (dir: number) => !!pos && chain.blocks.some((b) => b.pos && b.pos.col === pos.col && b.pos.row === pos.row + dir);
     return sides.flatMap((s) => {
+      if (s.action.kind === 'parallel' && blocked(s.action.dir)) return [];
       const f = canAdd(s.action);
       return f ? [{ ...s, big: f.big, tip: f.big ? `${s.tip}. ${f.big.tip}` : s.tip }] : [];
     });
