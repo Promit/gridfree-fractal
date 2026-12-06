@@ -38,6 +38,10 @@ export default defineConfig(({ mode }) => {
         serialport: here('src/lib/device/stubs/serialport.ts')
       }
     },
+    // In development, the runtime is pre-bundled into one file, as an npm package would be, rather than
+    // served a module at a time from vendor/. Content blockers refuse some of those modules by name
+    // (forgefx-midi's dist/cache/fingerprint.js), which broke Browser Direct, and one file loads faster too.
+    optimizeDeps: direct ? { include: ['forgefx-server/runtime'] } : undefined,
     server: {
       port: 5180,
       strictPort: true,
