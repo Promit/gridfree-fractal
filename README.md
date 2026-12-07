@@ -24,14 +24,17 @@ static site; see [DEVELOPING.md](DEVELOPING.md).
 
 ## Connecting to your unit
 
-There are two ways to reach a real unit. Either way, close FM9-Edit (or FM3-Edit, Axe-Edit) first: Windows
-lets only one program at a time hold the unit's MIDI port.
+There are two ways to reach a real unit. Either way, close FM9-Edit (or FM3-Edit, Axe-Edit) first: only one
+program at a time can hold the unit's USB port.
 
 - **Over USB in this browser**, in Chrome, Edge or Firefox. Nothing else needs to run. Each unit has its own
   entry in the source menu, such as **FM9 over USB**. The first time, choose **Find units over USB…** and allow
   MIDI access with SysEx. After that, your units are listed as soon as the page opens, and the list follows
   them as you plug them in and switch them on. **↻** beside the menu looks again. Switch to an offline preset to
   let the port go again.
+- **An FM3 over USB** works in Chrome and Edge. The FM3 shows up as a serial port rather than a MIDI device, so
+  the first time, choose **Find an FM3 over USB…** and pick it in the browser's list. After that it's listed
+  as **FM3 over USB** like any other unit.
 - **Through ForgeFX**, a small local server that talks to the unit. Setting it up is described in
   [DEVELOPING.md](DEVELOPING.md).
 

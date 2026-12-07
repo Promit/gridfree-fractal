@@ -45,17 +45,27 @@ tests and snapshots the block catalog from a running ForgeFX.
 ### Over USB in the browser (Browser Direct)
 
 ForgeFX's browser build runs in the page (its device registry, gen-3 drivers and API router, the same code its
-server runs) and talks to the unit over Web MIDI. The runtime comes from the submodules
+server runs) and talks to the unit over Web MIDI or Web Serial. The runtime comes from the submodules
 (`vendor/ForgeFX/server/dist/runtime`, built by `npm run setup --prefix app`, or by
 `npm run setup --prefix app -- --browser-only` without the server's native MIDI modules). `app/vite.config.ts`
 points the import there, or builds without Browser Direct when it's missing. It loads only on connect (about
 1.25 MB gzipped). The code is in `app/src/lib/device/direct.ts` (MIDI access, the units on the ports, and the
-runtime assembly) and `webmidi.ts` (ForgeFX's Transport over Web MIDI, sharing ForgeFX's request queue).
+runtime assembly), `webmidi.ts` (ForgeFX's Transport over Web MIDI) and `webserial.ts` (the same over Web
+Serial). Both share ForgeFX's request queue.
+
+The FM9 and the Axe-Fx III are USB MIDI devices. The FM3 is a USB CDC serial port (vendor id 0x2466, product
+id 0x8011) that Web MIDI never sees, carrying the same gen-3 SysEx. `webserial.ts` opens it at 115200 baud and
+cuts the byte stream into F0…F7 frames for the queue. Its framer drops a partial frame before each request, as
+ForgeFX's own serial transport does.
 
 The source menu lists each Fractal-looking pair of MIDI ports as its own unit, and keeps the list current from
 MIDI's `statechange` events. On page load the editor looks only if the Permissions API says MIDI with SysEx is
 granted already, so the page never opens on a permission prompt; otherwise **Find units over USB…** and the
-**↻** button ask for access.
+**↻** button ask for access. Serial ports work differently: `getPorts()` lists, without asking, only the ports
+the user has picked for this site before, and a new one must be picked in the browser's chooser
+(`requestPort()`, which needs the click itself, so nothing is awaited before it). **Find an FM3 over USB…**
+opens that chooser, filtered to Fractal's vendor id, and stays in the menu until a serial unit is listed.
+`connect` and `disconnect` events keep the serial part of the list current.
 
 ### Hosted demo (GitHub Pages)
 

@@ -9,7 +9,7 @@ before a change that touches behaviour.
 A Svelte 5 + TypeScript editor (in `app/`) for the routing grid of Fractal gen-3 units (FM9, FM3, Axe-Fx III).
 It shows the preset as a chain of blocks and connections, and compiles every edit back into grid cells, shunts
 and cables, then into the fewest device writes. It reaches a unit through ForgeFX (`vendor/`, git submodules),
-either a local server or ForgeFX's browser runtime over Web MIDI. Offline presets run on a mock device that
+either a local server or ForgeFX's browser runtime over Web MIDI (or Web Serial, for the FM3). Offline presets run on a mock device that
 follows the hardware's rules.
 
 ## Commands
@@ -42,7 +42,8 @@ cover stacked rows, spare columns, fan-out and fan-in), in both orientations (th
   goes), the block picker, menus, the device grid and the write log.
 - `app/src/App.svelte`: turns actions into edits, works out whether each one fits before it is offered, and
   asks before big moves. `app/src/lib/editor.svelte.ts`: editor state, the edit lock, undo and the write queue.
-- `app/src/lib/device/`: the `Device` interface, `MockDevice`, and Browser Direct (`direct.ts`, `webmidi.ts`).
+- `app/src/lib/device/`: the `Device` interface, `MockDevice`, and Browser Direct (`direct.ts`, `webmidi.ts`,
+  `webserial.ts`).
 - `app/src/lib/presets.ts`: the offline presets. `app/src/lib/data/`: the block catalog and decoded fixtures.
 
 ## Rules for the hardware

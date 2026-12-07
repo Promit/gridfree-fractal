@@ -78,7 +78,7 @@ declare module 'forgefx-server/runtime' {
   export class RequestQueue {
     constructor(
       link: { send(bytes: readonly number[]): void; onFrame(handler: (frame: number[]) => void): () => void },
-      opts: { tag: string }
+      opts: { tag: string; beforeRequest?: () => void }
     );
     request(bytes: readonly number[], opts?: RequestOpts): Promise<number[][]>;
     sendQueued(bytes: readonly number[], settleMs?: number): Promise<void>;

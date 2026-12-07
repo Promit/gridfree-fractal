@@ -2,7 +2,7 @@
   import { onMount, tick } from 'svelte';
   import { Editor } from './lib/editor.svelte';
   import { ForgeFxDevice, MockDevice } from './lib/device/device';
-  import { connectDirect, directSupported, listUnits, midiAccess, type UsbUnit } from './lib/device/direct';
+  import { connectDirect, directSupported, listUnits, midiAccess, midiSupported, pickSerialUnit, serialSupported, watchUnits, type UsbUnit } from './lib/device/direct';
   import { MOCK_PRESETS } from './lib/presets';
   import type { BlockInfo, Chain } from './lib/model/types';
   import { blockName, gridToChain } from './lib/model/chain';
@@ -22,10 +22,12 @@
 
   /** The hosted demo: offline presets only, opening on the first. */
   const OFFLINE = import.meta.env.VITE_OFFLINE === '1';
-  /** The source id of a unit over USB (Browser Direct: Web MIDI, with ForgeFX running in the page). */
+  /** The source id of a unit over USB (Browser Direct: Web MIDI or Web Serial, with ForgeFX running in the page). */
   const usbSource = (u: UsbUnit) => `usb:${u.id}`;
   /** The source entry that asks the browser for MIDI access and looks for units. */
   const FIND = 'usb-find';
+  /** The source entry that opens the browser's chooser for a serial port (an FM3 is one, not a MIDI device). */
+  const PICK_SERIAL = 'usb-pick-serial';
   const editor = new Editor();
   let source = $state(OFFLINE ? MOCK_PRESETS[0].id : 'live');
   let highlight = $state<number | null>(null);
@@ -136,21 +138,23 @@
   /** A pending confirmation: what will happen, and what to do on yes. */
   let confirmBox = $state<{ title: string; detail: string; yes: string; run: () => void } | null>(null);
 
-  /** The Fractal units on this browser's USB MIDI ports, or null until MIDI access has been allowed. */
-  let units = $state<UsbUnit[] | null>(null);
+  /** The Fractal units this page can see over USB: on the MIDI ports once MIDI is allowed, and on the serial
+   *  ports the user has picked once. */
+  let units = $state<UsbUnit[]>([]);
+  let midiAllowed = $state(false);
   let scanning = $state(false);
+  const hasSerialUnit = $derived(units.some((u) => u.id.startsWith('serial:')));
 
-  /** Look for units over USB. On page load (`ask` false) only where MIDI was allowed already, so the page
+  /** Look for units over USB. On page load (`ask` false) MIDI only where it was allowed already, so the page
    *  never opens on a permission prompt; a click may let the browser ask. */
   async function scan(ask: boolean) {
     if (!directSupported) return;
     scanning = true;
     try {
-      const a = await midiAccess(ask);
-      if (!a) return;
-      units = listUnits(a);
+      midiAllowed = !!(await midiAccess(ask));
+      units = await listUnits();
       // a unit plugged in, unplugged or switched off while the page is open
-      a.onstatechange = () => (units = listUnits(a));
+      watchUnits(() => void listUnits().then((u) => (units = u)));
     } catch (e) {
       editor.error = (e as Error).message;
     } finally {
@@ -166,7 +170,20 @@
       // not a source: the menu goes back to what is open, and one unit found is opened straight away
       await scan(true);
       source = was;
-      if (units?.length === 1) await choose(usbSource(units[0]));
+      if (units.length === 1) await choose(usbSource(units[0]));
+      return;
+    }
+    if (id === PICK_SERIAL) {
+      // the chooser needs the click that got here, so nothing is awaited before it opens
+      let picked: UsbUnit | null = null;
+      try {
+        picked = await pickSerialUnit();
+      } catch (e) {
+        editor.error = (e as Error).message;
+      }
+      units = await listUnits();
+      source = was;
+      if (picked) await choose(usbSource(picked));
       return;
     }
     picker = null;
@@ -460,13 +477,14 @@
     <select value={source} onchange={(e) => choose(e.currentTarget.value)}>
       {#if directSupported}
         <optgroup label="Live device">
-          {#each units ?? [] as u (u.id)}<option value={usbSource(u)}>{u.name} over USB</option>{/each}
-          {#if source.startsWith('usb:') && !units?.some((u) => usbSource(u) === source)}
+          {#each units as u (u.id)}<option value={usbSource(u)}>{u.name} over USB</option>{/each}
+          {#if source.startsWith('usb:') && !units.some((u) => usbSource(u) === source)}
             <!-- the unit open now, gone from the ports (unplugged): still what the editor shows -->
             <option value={source}>{editor.device?.label ?? 'Unit'} (disconnected)</option>
           {/if}
-          {#if units === null}<option value={FIND}>Find units over USB…</option>
+          {#if midiSupported && !midiAllowed}<option value={FIND}>Find units over USB…</option>
           {:else if !units.length}<option disabled>No unit found over USB: connect one, then rescan</option>{/if}
+          {#if serialSupported && !hasSerialUnit}<option value={PICK_SERIAL}>Find an FM3 over USB…</option>{/if}
           {#if !OFFLINE}<option value="live">Through ForgeFX</option>{/if}
         </optgroup>
       {:else if !OFFLINE}
