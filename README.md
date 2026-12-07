@@ -61,8 +61,9 @@ program at a time can hold the unit's USB port.
   one and pick a block.
   - The bars **before** and **after** take over every connection on that side: a block added after one that
     feeds two others feeds both of them.
-  - The bars **above** and **below** add a block in parallel, with the same inputs and outputs. There is no
-    bar between two blocks stacked right next to each other.
+  - The bars **above** and **below** add a block in parallel, with the same inputs and outputs. Untick **in
+    parallel with it** in the block list to add it there unconnected instead, and wire it up yourself. There
+    is no bar between two blocks stacked right next to each other.
   - An empty preset shows one dashed tile. Click it to add the first block, which goes in the middle of the
     grid so the chain has room to grow every way.
 - **Branch from or remove a connection.** Hover a connection for its arrows, which start a parallel branch on

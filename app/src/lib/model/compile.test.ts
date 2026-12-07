@@ -25,7 +25,9 @@ function allAdds(chain: Chain): ChainEdit[] {
   const x = catalog.find((b) => !used.has(b.effectId) && b.family !== 'input' && b.family !== 'output')!;
   return [
     ...chain.edges.flatMap((e) => [insertOnEdge(chain, e, x), branchFromEdge(chain, e, x, -1), branchFromEdge(chain, e, x, 1)]),
-    ...chain.blocks.flatMap((b) => [parallelTo(chain, b.id, x, -1), parallelTo(chain, b.id, x, 1), insertBefore(chain, b.id, x), insertAfter(chain, b.id, x)])
+    ...chain.blocks.flatMap((b) => [parallelTo(chain, b.id, x, -1), parallelTo(chain, b.id, x, 1), insertBefore(chain, b.id, x), insertAfter(chain, b.id, x)]),
+    // the picker's "in parallel with it" box unticked: the block goes beside, connected to nothing
+    ...chain.blocks.flatMap((b) => [parallelTo(chain, b.id, x, -1, false), parallelTo(chain, b.id, x, 1, false)])
   ];
 }
 
@@ -276,6 +278,7 @@ describe('compile: room beside the top and bottom rows', () => {
       const x = catalog.find((b) => !used.has(b.effectId) && b.family !== 'input' && b.family !== 'output')!;
       const tries = [
         ...chain.blocks.flatMap((b) => ([-1, 1] as const).map((dir) => ({ edit: parallelTo(chain, b.id, x, dir), beside: b.id, dir }))),
+        ...chain.blocks.flatMap((b) => ([-1, 1] as const).map((dir) => ({ edit: parallelTo(chain, b.id, x, dir, false), beside: b.id, dir }))),
         ...chain.edges.flatMap((e) => ([-1, 1] as const).map((dir) => ({ edit: branchFromEdge(chain, e, x, dir), beside: e.from, dir })))
       ];
       for (const { edit, beside, dir } of tries) {

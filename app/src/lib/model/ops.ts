@@ -56,16 +56,20 @@ export function connectAll(chain: Chain, edges: Edge[]): ChainEdit {
   return { chain: { blocks: chain.blocks, edges: dedupe([...chain.edges, ...fresh]) }, hints: new Map(), label: `Connect ${fresh.map((e) => `${name(e.from)} → ${name(e.to)}`).join(', ')}` };
 }
 
-/** X in parallel with block B: same inputs, same outputs. */
-export function parallelTo(chain: Chain, blockId: number, info: BlockInfo, dir: -1 | 1): ChainEdit {
+/** X beside block B, in parallel with it (same inputs, same outputs), or with `wired` false not connected
+ *  at all, for the user to wire up. */
+export function parallelTo(chain: Chain, blockId: number, info: BlockInfo, dir: -1 | 1, wired = true): ChainEdit {
   assertNew(chain, info);
   const edges = [...chain.edges];
-  for (const p of preds(chain, blockId)) edges.push({ from: p, to: info.effectId });
-  for (const s of succs(chain, blockId)) edges.push({ from: info.effectId, to: s });
+  if (wired) {
+    for (const p of preds(chain, blockId)) edges.push({ from: p, to: info.effectId });
+    for (const s of succs(chain, blockId)) edges.push({ from: info.effectId, to: s });
+  }
   const at = posOf(chain, blockId);
   const hints = new Map<number, Hint>();
   if (at) hints.set(info.effectId, { row: at.row + dir, col: at.col, dir });
-  return { chain: { blocks: [...chain.blocks, blockOf(info)], edges: dedupe(edges) }, hints, label: `Add ${info.name} ${dir < 0 ? 'above' : 'below'}` };
+  const label = `Add ${info.name} ${dir < 0 ? 'above' : 'below'}${wired ? '' : ' (unconnected)'}`;
+  return { chain: { blocks: [...chain.blocks, blockOf(info)], edges: dedupe(edges) }, hints, label };
 }
 
 /** X right after B: B → X, and X takes over B's outputs. */

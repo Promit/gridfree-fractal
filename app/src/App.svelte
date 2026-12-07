@@ -10,7 +10,7 @@
   import { compileOn } from './lib/model/compile';
   import { diffGrids } from './lib/model/diff';
   import { branchFromEdge, connectAll, insertAfter, insertBefore, parallelTo, removeBlock, removeEdge, replaceBlock, firstBlock, centreCell } from './lib/model/ops';
-  import { describeAdd, needsPicker, type ChainAction } from './lib/ui/actions';
+  import { addBeside, describeAdd, needsPicker, PARALLEL, type ChainAction } from './lib/ui/actions';
   import { bigDrop, bigMove, listNames, type BigMove } from './lib/ui/bigMove';
   import type { ChainEdit } from './lib/model/ops';
   import { moveOptions, planMove, type MoveTarget } from './lib/model/move';
@@ -217,7 +217,8 @@
     const chain = editor.chain;
     if (!chain || editor.busy) return;
     try {
-      if (needsPicker(action)) picker = { action, at };
+      // a parallel add that only fits unconnected opens with its checkbox off
+      if (needsPicker(action)) picker = { action: action.kind === 'parallel' && !fitOf(action) ? { ...action, alone: true } : action, at };
       else if (action.kind === 'remove') void editor.apply(removeBlock(chain, action.block));
       else if (action.kind === 'disconnect') void editor.apply(removeEdge(chain, action.edge));
       else if (action.kind === 'connect') connectBlocks(action.from, action.to);
@@ -232,7 +233,7 @@
     if (a.kind === 'connect') return connectAll(chain, [{ from: a.from, to: a.to }]);
     if (a.kind === 'first') return editor.grid ? firstBlock(chain, b, centreCell(editor.grid.rows, editor.grid.cols)) : null;
     if (a.kind === 'branch') return branchFromEdge(chain, a.edge, b, a.dir);
-    if (a.kind === 'parallel') return parallelTo(chain, a.block, b, a.dir);
+    if (a.kind === 'parallel') return parallelTo(chain, a.block, b, a.dir, !a.alone);
     if (a.kind === 'before') return insertBefore(chain, a.block, b);
     if (a.kind === 'after') return insertAfter(chain, a.block, b);
     if (a.kind === 'replace') return replaceBlock(chain, a.block, b);
@@ -367,7 +368,7 @@
     void vertical; // the tips say which way things slide on screen
     return new Map<string, { big: BigMove | null } | null>();
   });
-  function canAdd(a: ChainAction): { big: BigMove | null } | null {
+  function fitOf(a: ChainAction): { big: BigMove | null } | null {
     const k = JSON.stringify(a);
     if (fitCache.has(k)) return fitCache.get(k)!;
     const grid = editor.grid;
@@ -376,8 +377,29 @@
     fitCache.set(k, fit);
     return fit;
   }
+  /** Whether an add's bar is offered. A parallel add is offered when it fits either way, connected or
+   *  not (its picker has a checkbox for which); the bar says what the connected one costs if it fits. */
+  function canAdd(a: ChainAction): { big: BigMove | null } | null {
+    return fitOf(a) ?? (a.kind === 'parallel' && !a.alone ? fitOf({ ...a, alone: true }) : null);
+  }
 
-  const pickerTitle = (a: ChainAction) => (editor.chain ? describeAdd(a, editor.chain, vertical) : 'Add block');
+  const pickerTitle = (a: ChainAction) =>
+    !editor.chain ? 'Add block' : a.kind === 'parallel' ? addBeside(a, editor.chain, vertical) : describeAdd(a, editor.chain, vertical);
+
+  /** The picker's "in parallel with it" checkbox, for a parallel add: off adds the block unconnected. Each
+   *  way is offered only if it fits; the preview and the yellow follow the box. */
+  const pickerOption = $derived.by(() => {
+    const p = picker;
+    if (p?.action.kind !== 'parallel') return null;
+    const a = p.action;
+    const other = { ...a, alone: !a.alone };
+    return {
+      label: PARALLEL,
+      checked: !a.alone,
+      disabled: fitOf(other) ? null : a.alone ? "Doesn't fit in parallel here" : "Doesn't fit unconnected here",
+      onchange: (on: boolean) => picker && (picker = { ...picker, action: { ...a, alone: !on } })
+    };
+  });
 
   const used = $derived(new Set(editor.chain?.blocks.map((b) => b.id) ?? []));
   const isLive = $derived(editor.device?.kind === 'live');
@@ -656,7 +678,7 @@
 {/if}
 
 {#if picker}
-  <BlockPicker catalog={editor.catalog} {used} at={picker.at} avoid={ghostRect} {touch} title={pickerTitle(picker.action)} onpick={pick} onclose={() => (picker = null)} />
+  <BlockPicker catalog={editor.catalog} {used} at={picker.at} avoid={ghostRect} {touch} title={pickerTitle(picker.action)} option={pickerOption} onpick={pick} onclose={() => (picker = null)} />
 {/if}
 
 <style>

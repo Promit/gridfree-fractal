@@ -9,12 +9,14 @@
     /** Screen box the picker must not cover (the placeholder for the block being added). */
     avoid?: { left: number; top: number; right: number; bottom: number } | null;
     title: string;
+    /** A checkbox after the title ("in parallel with it"). `disabled`: why it can't be changed, or null. */
+    option?: { label: string; checked: boolean; disabled: string | null; onchange: (on: boolean) => void } | null;
     /** The last input was a finger: no search field focus (it would raise the on-screen keyboard over the list). */
     touch?: boolean;
     onpick: (b: BlockInfo) => void;
     onclose: () => void;
   }
-  let { catalog, used, at, avoid = null, title, touch = false, onpick, onclose }: Props = $props();
+  let { catalog, used, at, avoid = null, title, option = null, touch = false, onpick, onclose }: Props = $props();
 
   let query = $state('');
   let input: HTMLInputElement;
@@ -173,7 +175,21 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="scrim" onclick={onclose}></div>
 <div class="picker" style:left="{pos.left}px" style:top="{pos.top}px" style:width="{W}px" style:max-height="{H}px">
-  <div class="head">{title}</div>
+  <div class="head">
+    {title}{#if option},
+      <label class="opt" class:off={!!option.disabled} title={option.disabled ?? undefined}>
+        <input
+          type="checkbox"
+          checked={option.checked}
+          disabled={!!option.disabled}
+          onchange={(ev) => {
+            option.onchange(ev.currentTarget.checked);
+            if (!touch) input?.focus();
+          }}
+        />{option.label}
+      </label>
+    {/if}
+  </div>
   <input bind:this={input} bind:value={query} onkeydown={key} placeholder="Search blocks…" />
   <div class="list" role="menu">
     {#each families as f, i (f.family)}
@@ -245,6 +261,22 @@
     padding: 10px 12px 4px;
     font-size: 12px;
     color: var(--muted);
+  }
+  .opt {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--text);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .opt input {
+    margin: 0;
+    accent-color: var(--accent);
+  }
+  .opt.off {
+    color: var(--muted);
+    cursor: default;
   }
   .subhead {
     padding: 6px 8px 4px;
