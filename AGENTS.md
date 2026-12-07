@@ -67,8 +67,8 @@ These protect the user's presets and are not negotiable:
   Anything that would fail is simply not offered, so a click never ends in an error message.
 - **Show cost, then ask.** An add, connection or drop that moves two or more other blocks (the dragged block
   doesn't count, so a plain swap isn't one) is a big move: yellow, with a tip that says what moves, which way
-  (right/left/up/down as drawn, never "along"), and how many writes, and it asks before writing. Anything smaller
-  just happens. `bigMove.ts` and `bigMove.test.ts` hold this rule; keep the view, the tests and the
+  (right/left/up/down as drawn, never "along"), and how many writes, and it asks before writing, then holds the
+  app until it is written and checked. Anything smaller just happens, its writes queued in the background. `bigMove.ts` and `bigMove.test.ts` hold this rule; keep the view, the tests and the
   confirmation in step.
 - **Move as little as possible.** The compiler keeps blocks where they are, picks whichever strategy moves the
   fewest blocks, and refuses rather than rearranging the preset. Every write costs about half a second on the

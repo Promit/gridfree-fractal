@@ -105,6 +105,27 @@ connection that moves two or more blocks, or a drop that moves two or more besid
 state, the device lock and the write queue are in `app/src/lib/editor.svelte.ts`. Feedback Send/Return links
 are worked out in `app/src/lib/model/feedback.ts`.
 
+### The write queue
+
+Edits don't hold up the app. Each one is compiled against the grid on screen, which already includes every
+edit queued before it, and shows there at once, with its undo entry. A single runner works through the queue,
+one edit at a time. For each it checks the preset number, diffs from the grid last read from the unit, writes,
+reads the grid back and compares it with the plan. The next edit waits for that read-back.
+
+Large edits hold up the app instead: a big move the user confirmed, Clear, and the undo of either (the undo
+entry remembers). From the moment one is queued, behind any small edits already waiting, until it has landed,
+`editor.progress` is set, so the progress card shows and the app is inert.
+
+The read-back is the only check that an edit landed: the unit answered `ok` to the badly encoded cable frames
+and placed nothing (see below). When a write fails, the read-back differs, the preset has changed or editing
+was locked, the edits still queued were planned from a grid the unit doesn't have. The runner drops them
+unwritten, sets the screen and the undo stack back to the last edit that landed and read back as planned, and
+shows an error. Locking, opening another preset and Revert drop the waiting edits and let the one being
+written finish, so the unit is never left half way through an edit. The preset poll, ForgeFX's `changed`
+events and Refresh wait while the queue is busy, since the screen is ahead of the unit then. Revert still
+holds up the app while it reloads. `editor.test.ts` covers these cases with a test unit that can fail a write,
+drop cable writes or load another preset.
+
 ## What the FM9 itself showed (fw 12.0, preset 402, 2026-12-04)
 
 - Placing a block never wires it up. Cables are separate writes, and they only join adjacent columns (any row to

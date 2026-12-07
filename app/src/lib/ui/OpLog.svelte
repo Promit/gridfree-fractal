@@ -9,7 +9,10 @@
     if (op.kind === 'place') return `place  r${op.row + 1}c${op.col + 1}  ${op.name}${op.blockId >= 1024 ? ` ${op.blockId - 1024}` : ''}`;
     return `${op.connect ? 'cable ' : 'uncable'} r${op.srcRow + 1}c${op.srcCol + 1} → r${op.destRow + 1}c${op.srcCol + 2}`;
   };
-  const icon: Record<LogEntry['status'], string> = { running: '…', ok: '✓', mismatch: '!', error: '✕', noop: '·' };
+  const icon: Record<LogEntry['status'], string> = { queued: '○', running: '…', checking: '…', ok: '✓', mismatch: '!', error: '✕', dropped: '–', noop: '·' };
+  /** The count beside an entry: how far its writes have got while they run, else how many there are. */
+  const count = (e: LogEntry) =>
+    e.status === 'running' ? `${e.done}/${e.ops.length}` : e.status === 'checking' ? 'checking' : `${e.ops.length} writes`;
 </script>
 
 {#if !log.length}
@@ -22,7 +25,7 @@
       <span class="label">{entry.label}</span>
       <!-- a revert is one reload, not grid writes: no count -->
       {#if entry.ops.length || entry.status === 'noop'}
-        <span class="n">{entry.status === 'running' ? `${entry.done}/${entry.ops.length}` : `${entry.ops.length} writes`}</span>
+        <span class="n">{count(entry)}</span>
       {/if}
     </summary>
     {#if entry.note}<div class="note">{entry.note}</div>{/if}
@@ -65,6 +68,13 @@
   }
   .label {
     flex: 1;
+  }
+  .queued .label,
+  .dropped .label {
+    color: var(--muted);
+  }
+  .dropped .label {
+    text-decoration: line-through;
   }
   .n {
     color: var(--muted);

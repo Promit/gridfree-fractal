@@ -250,9 +250,9 @@
   /** "14 writes, about 7 s": what a batch costs (each write takes about half a second on the unit). */
   const writeCost = (writes: number) => `${writes} writes${isLive ? `, about ${Math.ceil(writes * 0.5)} s` : ''}`;
 
-  /** Ask before a big move, then write it. */
-  function askMove(moved: number, detail: string, run: () => Promise<unknown>) {
-    confirmBox = { title: `Move ${moved} blocks on the device?`, detail, yes: `Move ${moved} blocks`, run: () => void run() };
+  /** Ask before a big move, then write it, holding up the app until it has landed (`run(true)`). */
+  function askMove(moved: number, detail: string, run: (hold: boolean) => unknown) {
+    confirmBox = { title: `Move ${moved} blocks on the device?`, detail, yes: `Move ${moved} blocks`, run: () => void run(true) };
   }
 
   /** Connect two blocks. The view offers only connections that can be made, so anything else (one
@@ -263,7 +263,7 @@
     const t = trial({ kind: 'connect', from, to });
     if (!grid || !t?.res.ok) return;
     const { edit, res } = t;
-    const write = () => editor.applyGrid(edit.label, res.grid, res.moved, res.strategy);
+    const write = (hold = false) => editor.applyGrid(edit.label, res.grid, res.moved, res.strategy, hold);
     const big = bigMove(res, grid, nameOf, vertical);
     if (!big) void write();
     else askMove(res.moved.length, `${edit.label} only fits if it ${big.how}: ${writeCost(diffGrids(grid, res.grid).length)}. Each line keeps its blocks in order, and block settings are kept.`, write);
@@ -280,7 +280,7 @@
       editor.error = `Can't move ${nameOf(id)} there: ${plan.error}`;
       return;
     }
-    const write = () => editor.applyGrid(plan.label, plan.grid, plan.moved, plan.strategy);
+    const write = (hold = false) => editor.applyGrid(plan.label, plan.grid, plan.moved, plan.strategy, hold);
     if (!bigDrop(plan, grid, nameOf, vertical, id)) void write();
     else askMove(plan.moved.length, `${plan.label}. ${listNames(plan.moved.map(nameOf))} change cells: ${writeCost(diffGrids(grid, plan.grid).length)}. Block settings are kept.`, write);
   }
@@ -299,10 +299,12 @@
         editor.error = `${edit.label}: ${res.error}`;
         return;
       }
-      // a selected block that is changed stays selected as the block that replaces it
+      // a selected block that is changed stays selected as the block that replaces it (the edit shows at
+      // once, while its writes wait in the queue)
       const follow = a.kind === 'replace' && editor.selected === a.block;
-      const write = async () => {
-        if ((await editor.applyGrid(edit.label, res.grid, res.moved, res.strategy)) && follow) editor.select(b.effectId);
+      const write = (hold = false) => {
+        void editor.applyGrid(edit.label, res.grid, res.moved, res.strategy, hold);
+        if (follow) editor.select(b.effectId);
       };
       // An add that moves two blocks or more to make room (pushing them along their row, sliding them into
       // spare columns, or rows over at the top or bottom of the grid) asks first, as its yellow bar said.
@@ -438,11 +440,19 @@
     }
   ]);
 
+  /** What the write queue is doing, for the header: "Writing Add Amp · 1/2 · 1 more queued". */
+  const writingText = $derived.by(() => {
+    const w = editor.writing;
+    if (!w) return null;
+    const more = editor.queued - 1;
+    return `${w.step === 'Reading the grid back' ? 'Checking' : 'Writing'} ${w.label}${w.total ? ` · ${w.done}/${w.total}` : ''}${more > 0 ? ` · ${more} more queued` : ''}`;
+  });
+
   /** The progress bar's fill, in percent. */
   const progressPct = $derived(editor.progress?.total ? Math.round((100 * editor.progress.done) / editor.progress.total) : 0);
 
   function keydown(ev: KeyboardEvent) {
-    // writes running: nothing else until they are done (the app is inert meanwhile)
+    // a revert or a large edit running: nothing else until it is done (the app is inert meanwhile)
     if (editor.progress) {
       ev.preventDefault();
       return;
@@ -466,7 +476,14 @@
   }
 </script>
 
-<svelte:window onkeydown={keydown} onpointerdowncapture={(ev) => (touch = ev.pointerType !== 'mouse')} />
+<!-- closing the page with edits still queued would leave them unwritten: the browser asks first -->
+<svelte:window
+  onkeydown={keydown}
+  onpointerdowncapture={(ev) => (touch = ev.pointerType !== 'mouse')}
+  onbeforeunload={(ev) => {
+    if (editor.queued) ev.preventDefault();
+  }}
+/>
 
 <!-- while writes run, the app takes no input (inert): a click or a key mid-batch could start another edit
      against a grid that is about to change -->
@@ -511,14 +528,15 @@
       {/if}
     </div>
     <div class="spacer"></div>
-    {#if editor.busy || connecting}<span class="busy">{editor.busy ?? 'Connecting over USB…'}</span>{/if}
+    {#if editor.busy || connecting}<span class="busy">{editor.busy ?? 'Connecting over USB…'}</span>
+    {:else if writingText}<span class="busy" role="status">{writingText}</span>{/if}
     <button class="turn" aria-label="Run the chain top to bottom" aria-pressed={vertical} onclick={turn} title={vertical ? 'Running top to bottom: turn it to run left to right' : 'Running left to right: turn it to run top to bottom'}>
       <span class="turn-icon" class:on={vertical} aria-hidden="true">⇥</span><span class="turn-label">{vertical ? 'Top to bottom' : 'Left to right'}</span>
     </button>
     <button class="panel-toggle" aria-expanded={panelOpen} onclick={() => (panelOpen = !panelOpen)}>Grid & writes</button>
     <button disabled={!editor.undoStack.length || !!editor.busy || !editor.canEdit} onclick={() => editor.undo()} title="Undo (Ctrl+Z)">Undo</button>
     {#if isLive}
-      <button onclick={() => editor.refresh()} disabled={!!editor.busy}>Refresh</button>
+      <button onclick={() => editor.refresh()} disabled={!!editor.busy || !!editor.queued} title={editor.queued ? 'Waiting for the writes to finish' : 'Read the grid from the unit again'}>Refresh</button>
       {#if editor.unlockedPreset === null}
         <button class="lock" disabled={editor.preset?.number == null} onclick={() => editor.unlock(true)}>🔒 Locked · allow edits to preset {editor.preset?.number ?? '–'}</button>
       {:else}

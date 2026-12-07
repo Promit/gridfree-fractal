@@ -46,8 +46,14 @@ program at a time can hold the unit's USB port.
   panel or anywhere else, editing locks again.
 - Writes go to the edit buffer only. Nothing is saved until you save it on the unit, and the editor never
   switches presets or changes global settings.
-- Each write takes about half a second, so an edit that moves several blocks can take several seconds. While
-  writes are running the editor takes no input, and it shows their progress.
+- Each write takes about half a second, so an edit that moves several blocks can take several seconds. You
+  don't have to wait: each edit shows at once, and its writes queue up behind the ones before it. The header
+  says what is being written. After each edit the editor reads the grid back from the unit and checks it.
+- Large edits are the exception: a big move you confirmed (see below), clearing the grid, and the undo of
+  either. They show their progress, and the editor takes no input until they are written and checked.
+- If a write fails, or the unit's grid isn't what was planned, the editor stops, shows the grid as the unit
+  has it, and says so. Edits queued after that one are dropped without being written. Locking editing also
+  drops the edits still waiting, and lets the one being written finish.
 
 ## Editing the chain
 
@@ -94,8 +100,8 @@ The editor draws that link as a dotted purple wire with an arrow. It shows the s
 - Ctrl+scroll or Ctrl +/− zooms, and Ctrl+0 fits the chain to the window. On a touch screen, pinch to zoom.
 - On a touch screen, tap a block to select it and show its bars and dots, then drag it to move it. Dragging
   anywhere else scrolls. Tap a connection for its tools.
-- **Grid & writes** (or the side panel, on a wide screen) shows the device grid as it really is and every
-  write the editor sends.
+- **Grid & writes** (or the side panel, on a wide screen) shows the device grid and every write the editor
+  sends: ○ waiting, ✓ written and checked, – dropped.
 
 ## For developers
 
